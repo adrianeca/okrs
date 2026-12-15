@@ -1,0 +1,105 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<base target="_top">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>OKRoad · OKRs BRASAS</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+<?!= include('Tema'); ?>
+<?!= include('Css'); ?>
+<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
+</head>
+<body>
+
+<div id="screenLoading" class="overlay">
+  <div style="text-align:center">
+    <div class="spinner" style="margin:0 auto 4px"></div>
+    <p>Carregando o OKRoad…</p>
+  </div>
+</div>
+<div id="screenError" class="overlay" style="display:none">
+  <div style="text-align:center">
+    <p class="error-txt" id="errorTxt"></p>
+    <button type="button" class="hub-back-btn" style="margin:16px auto 0" onclick="irParaHub()">Abrir pelo Hub</button>
+  </div>
+</div>
+
+<div id="screenMain">
+  <header class="app-header">
+    <div class="header-brand">
+      <div class="brand-logo"><img src="https://brasas-app-media.s3.us-east-1.amazonaws.com/BRASAS-logo-2.jpg"
+           alt="BRASAS English Course" onerror="this.parentNode.style.display='none'"></div>
+      <div class="brand-sep"></div>
+      <div class="header-brand-icon">🛣️</div>
+      <div>
+        <h1>OKRoad</h1>
+        <p>OKRs BRASAS</p>
+      </div>
+    </div>
+    <div class="header-right">
+      <label class="ciclo-pill" title="Ciclo de OKRs">
+        <span>Ciclo</span>
+        <select id="selCiclo" onchange="trocarCiclo(this.value)"></select>
+      </label>
+      <div class="novo-wrap" id="novoWrap">
+        <button type="button" class="novo-btn" onclick="toggleMenuNovo(event)">＋ Novo</button>
+        <div class="menu-pop" id="menuNovo">
+          <button type="button" onclick="fecharMenus();abrirWizardObjetivo()">🎯 Novo objetivo</button>
+          <button type="button" id="menuNovoReplicar" onclick="fecharMenus();abrirReplicar()">🧬 Replicar para unidades</button>
+          <button type="button" id="menuNovoCiclo" onclick="fecharMenus();abrirFormCiclo()">🗓️ Novo ciclo</button>
+        </div>
+      </div>
+      <div class="user-badge">
+        <div>
+          <div class="user-badge-name" id="userName"></div>
+          <div class="user-badge-unit" id="userRole"></div>
+        </div>
+      </div>
+      <a id="hubBackBtn" class="hub-back-btn" href="<?= hubUrl ?>" target="_top" style="display:none" title="Voltar ao BRASAS BI">← Hub</a>
+      <button id="themeToggleBtn" class="hub-back-btn theme-toggle" type="button" onclick="toggleTheme()" title="Alternar modo escuro">🌙</button>
+    </div>
+  </header>
+
+  <main class="app-body">
+    <div class="sticky-nav-bar">
+      <nav class="tabs-nav" id="tabsNav">
+        <button type="button" class="tab-btn" data-aba="home" onclick="irPara('home')">🏠 Minha Home</button>
+        <button type="button" class="tab-btn" data-aba="unidades" onclick="irPara('unidades')">🏫 Unidades e times</button>
+        <button type="button" class="tab-btn" data-aba="admin" id="tabAdmin" onclick="irPara('admin')" style="display:none">⚙️ Admin</button>
+        <div class="ciclo-info" id="cicloInfo"></div>
+      </nav>
+    </div>
+    <div id="avisoCiclo"></div>
+    <section id="abaHome" class="aba"></section>
+    <section id="abaUnidades" class="aba"></section>
+    <section id="abaAdmin" class="aba"></section>
+  </main>
+</div>
+
+<!-- Painel lateral: detalhe do KR -->
+<div class="drawer-backdrop" id="drawerBg" onclick="fecharDrawer()"></div>
+<aside class="drawer" id="drawer" aria-hidden="true"></aside>
+
+<!-- Modal principal (formulários) -->
+<div class="modal-backdrop" id="modalBg">
+  <div class="modal-card" id="modalCard" role="dialog" aria-modal="true"></div>
+</div>
+<!-- Confirmação (por cima do modal) -->
+<div class="modal-backdrop" id="confirmBg" style="z-index:5600">
+  <div class="modal-card" id="confirmCard" role="alertdialog" aria-modal="true" style="max-width:460px"></div>
+</div>
+
+<div class="toast" id="toast"></div>
+<div class="sessao-aviso" id="sessaoAviso" role="alert">
+  <span>Sua sessão do Hub expirou: o que você gravar agora não será salvo.</span>
+  <button type="button" class="btn-sm" onclick="irParaHub()">Entrar de novo pelo Hub</button>
+</div>
+<div class="busy" id="busy"><div class="spinner"></div></div>
+
+<!-- valores do servidor em atributos (contexto HTML: o Apps Script escapa certo) -->
+<div id="boot" data-kr="<?= abrirKr ?>" data-hub="<?= hubUrl ?>" data-token="<?= token ?>" data-app="<?= appUrl ?>" hidden></div>
+<?!= include('Js'); ?>
+</body>
+</html>

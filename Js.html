@@ -1,0 +1,1714 @@
+<script>
+/* ════════════════════════════════════════════════════════════════════════════
+   OKRoad — tela (SPA). Estado em S, índices em IX.
+   Toda gravação devolve o pacote completo do servidor (getInitialData) e a tela
+   redesenha com ele: não há segunda ida ao servidor.
+   ════════════════════════════════════════════════════════════════════════════ */
+var S = {
+  d: null, aba: 'home', timeSel: '', busca: '', regional: '', tipoTime: 'unidade', ordem: 'pct',
+  filtroKR: 'todos', adminSub: 'ciclos', admBusca: '',
+  drawerKr: null, detalhe: null, drTab: 'atividades',
+  wz: null, fk: null, rp: null, ck: null
+};
+var IX = {};
+var GRAF = null;
+
+var PERSP = {
+  nenhuma:         { ic: '➖', tx: 'Nenhuma' },
+  vamos_bater:     { ic: '👍', tx: 'Provavelmente vamos bater' },
+  risco_grande:    { ic: '⚠️', tx: 'Risco grande de não batermos' },
+  nao_vamos_bater: { ic: '👎', tx: 'Provavelmente não vamos bater' }
+};
+var FIN = {
+  aumentar:   { ic: '📈', tx: 'Aumentar', sub: 'valor sobe até a meta' },
+  reduzir:    { ic: '📉', tx: 'Reduzir', sub: 'valor desce até a meta' },
+  manter:     { ic: '⚖️', tx: 'Manter', sub: 'acima, abaixo ou na faixa' },
+  entregavel: { ic: '✅', tx: 'Entregável', sub: 'feito ou não feito' }
+};
+var MANTER = { acima: 'Manter acima de', abaixo: 'Manter abaixo de', faixa: 'Manter na faixa' };
+var NIVEL = { empresa: 'Empresa', time: 'Time', individuo: 'Individual' };
+var STATUS_TX = { verde: 'No ritmo', amarelo: 'Atenção', vermelho: 'Fora do ritmo', neutro: 'Sem referência' };
+var UNIDADES_SUG = ['%', 'R$', 'alunos', 'turmas', 'matrículas', 'pontos', 'nº'];
+var FONTES_SUG = ['Manual', 'SophiA', 'Financeiro', 'Dashboard de margem'];
+
+/* ═══════════════════════════════ API ═══════════════════════════════ */
+// Login pelo Hub: o token (?s=) vai em toda chamada; o servidor confere na aba
+// SESSOES do Hub antes de rodar a função (chamar em Auth.gs).
+var TOKEN = '', HUB_URL = '', APP_URL = '';
+var SESSAO_CAIU = false;
+function api(fn) {
+  var args = Array.prototype.slice.call(arguments, 1);
+  return new Promise(function (res, rej) {
+    google.script.run.withSuccessHandler(res).withFailureHandler(function (e) {
+      if (/sess[aã]o do Hub/i.test(msgErro(e))) avisarSessaoCaiu();
+      rej(e);
+    }).chamar(TOKEN, fn, args);
+  });
+}
+// Volta ao Hub; com ?next= o Hub devolve a pessoa para cá (e para o mesmo KR) já logada
+function irParaHub() {
+  if (!HUB_URL) return;
+  var kr = $('boot').getAttribute('data-kr');
+  var volta = APP_URL ? APP_URL + (kr ? '?kr=' + encodeURIComponent(kr) : '') : '';
+  var url = volta ? HUB_URL + (HUB_URL.indexOf('?') < 0 ? '?' : '&') + 'next=' + encodeURIComponent(volta) : HUB_URL;
+  try { window.top.location.href = url; } catch (e) { window.location.href = url; }
+}
+// A sessão do Hub expira com a página aberta: avisa antes que a pessoa digite à toa
+function avisarSessaoCaiu() {
+  if (SESSAO_CAIU) return;
+  SESSAO_CAIU = true;
+  $('sessaoAviso').style.display = 'flex';
+}
+function verificarSessaoAgora() {
+  if (!TOKEN || SESSAO_CAIU) return;
+  google.script.run.withSuccessHandler(function (r) { if (r && !r.ok) avisarSessaoCaiu(); })
+    .withFailureHandler(nada).verificarSessao(TOKEN);
+}
+// Grava: mostra "gravando", aplica o pacote novo e o aviso do servidor. Erro vira toast e
+// a promessa é rejeitada (o modal fica aberto para corrigir).
+function gravar(fn) {
+  var args = arguments;
+  busy(true);
+  return api.apply(null, args).then(function (d) {
+    busy(false);
+    if (d && d.usuario) aplicarDados(d);
+    if (d && d.extra && d.extra.msg) toast(d.extra.msg);
+    return d;
+  }, function (e) {
+    busy(false);
+    toast(msgErro(e), true);
+    throw e;
+  });
+}
+function msgErro(e) {
+  var m = (e && e.message) ? e.message : String(e);
+  return m.replace(/^(Exception|Error|Erro):\s*/i, '');
+}
+function nada() {}
+
+/* ═══════════════════════════ UTILIDADES ═══════════════════════════ */
+function $(id) { return document.getElementById(id); }
+function esc(s) {
+  return String(s === null || s === undefined ? '' : s).replace(/[&<>"']/g, function (c) {
+    return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c];
+  });
+}
+function jsq(s) { return esc(JSON.stringify(String(s === null || s === undefined ? '' : s))); }
+function diaNum(s) {
+  var m = /^(\d{4})-(\d{2})-(\d{2})/.exec(s || '');
+  return m ? Math.round(Date.UTC(+m[1], +m[2] - 1, +m[3]) / 864e5) : null;
+}
+function fmtData(s) {
+  var m = /^(\d{4})-(\d{2})-(\d{2})(?:\s+(\d{2}:\d{2}))?/.exec(s || '');
+  return m ? m[3] + '/' + m[2] + '/' + m[1] + (m[4] ? ' ' + m[4] : '') : '';
+}
+function diasDesde(s) { var a = diaNum(s), h = diaNum(S.d.hoje); return a === null ? null : h - a; }
+function parseNum(v) {
+  if (v === null || v === undefined) return null;
+  if (typeof v === 'number') return isFinite(v) ? v : null;
+  var s = String(v).replace(/R\$|%|\s/g, '').trim();
+  if (!s) return null;
+  if (s.indexOf(',') >= 0) s = s.replace(/\./g, '').replace(',', '.');
+  else if (/^-?\d{1,3}(\.\d{3})+$/.test(s)) s = s.replace(/\./g, '');
+  var n = Number(s);
+  return isFinite(n) ? n : null;
+}
+function fmtNum(v, casas) {
+  return Number(v).toLocaleString('pt-BR', { maximumFractionDigits: casas === undefined ? 2 : casas });
+}
+function fmtVal(v, un) {
+  if (v === null || v === undefined || v === '') return '—';
+  un = un || '';
+  if (un === '%') return fmtNum(v) + '%';
+  if (un === 'R$') return 'R$ ' + Number(v).toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  return fmtNum(v) + (un && un !== 'nº' ? ' ' + un : '');
+}
+function numInput(v) { return v === null || v === undefined || v === '' ? '' : String(v).replace('.', ','); }
+function fmtPct(p) { return p === null || p === undefined ? '—' : Math.round(p * 100) + '%'; }
+function media(lista) {
+  var v = lista.filter(function (x) { return x !== null && x !== undefined; });
+  return v.length ? v.reduce(function (a, b) { return a + b; }, 0) / v.length : null;
+}
+function nomeDe(email) {
+  if (!email) return '—';
+  var c = IX.colab[email];
+  return c ? c.nome : email.split('@')[0];
+}
+function primeiroNome(email) { return nomeDe(email).split(' ')[0]; }
+function iniciais(nome) {
+  var p = String(nome || '?').trim().split(/\s+/);
+  return ((p[0] || '?')[0] + (p.length > 1 ? p[p.length - 1][0] : '')).toUpperCase();
+}
+function nomeTime(id) { var t = IX.times[id]; return t ? t.nome : ''; }
+function ehAdmin() { return S.d && S.d.usuario.perfil === 'admin'; }
+function ehGestor() { return S.d && (S.d.usuario.perfil === 'gestor' || S.d.usuario.perfil === 'admin'); }
+function cicloAberto() { return S.d && S.d.ciclo && S.d.ciclo.status !== 'encerrado'; }
+function statusDe(p, esp) {
+  if (p === null || p === undefined) return 'neutro';
+  if (esp === null || esp === undefined || esp <= 0) return p > 0 ? 'verde' : 'neutro';
+  var r = p / esp, c = S.d.config;
+  return r >= c.verde / 100 ? 'verde' : (r >= c.amarelo / 100 ? 'amarelo' : 'vermelho');
+}
+function textoAtualizado(pr) {
+  if (!pr || !pr.qtd) return 'sem check-in';
+  var d = diasDesde(pr.data_ultimo);
+  if (d === null) return '';
+  if (d <= 0) return 'atualizado hoje';
+  if (d === 1) return 'atualizado ontem';
+  return 'atualizado há ' + d + ' dias';
+}
+
+/* ═══════════════════════ DADOS E AGREGAÇÕES ═══════════════════════ */
+function aplicarDados(d) {
+  S.d = d;
+  indexar();
+  renderTudo();
+  if (S.drawerKr) {
+    if (IX.kr[S.drawerKr]) renderDrawer(); else fecharDrawer();
+  }
+}
+
+function indexar() {
+  var d = S.d;
+  IX = { times: {}, colab: {}, obj: {}, kr: {}, krsPorObj: {}, contrib: {}, prog: d.progresso || {}, objProg: {}, timeProg: {} };
+  d.times.forEach(function (t) { IX.times[t.id] = t; });
+  d.colaboradores.forEach(function (c) { IX.colab[c.email] = c; });
+  d.objetivos.forEach(function (o) { IX.obj[o.id] = o; IX.krsPorObj[o.id] = []; });
+  d.krs.slice().sort(function (a, b) { return a.ordem - b.ordem; }).forEach(function (k) {
+    IX.kr[k.id] = k;
+    if (IX.krsPorObj[k.objetivo_id]) IX.krsPorObj[k.objetivo_id].push(k);
+  });
+  d.contribuintes.forEach(function (c) { (IX.contrib[c.kr_id] = IX.contrib[c.kr_id] || []).push(c.ref); });
+
+  // Objetivo = média simples dos KRs (cada KR já vem com teto aplicado)
+  d.objetivos.forEach(function (o) {
+    var krs = IX.krsPorObj[o.id];
+    if (!krs.length) { IX.objProg[o.id] = { p: null, esp: null, status: 'neutro' }; return; }
+    var p = media(krs.map(function (k) { return (IX.prog[k.id] || {}).p || 0; }));
+    var esp = media(krs.map(function (k) { return (IX.prog[k.id] || {}).esperado; }));
+    IX.objProg[o.id] = { p: p, esp: esp, status: statusDe(p, esp) };
+  });
+  // Time = média dos objetivos do time (e daqueles em que o time é contribuinte)
+  d.times.forEach(function (t) {
+    var objs = objetivosDoTime(t.id);
+    var p = media(objs.map(function (o) { return IX.objProg[o.id].p; }));
+    var esp = media(objs.map(function (o) { return IX.objProg[o.id].esp; }));
+    IX.timeProg[t.id] = { p: p, esp: esp, status: statusDe(p, esp), qtd: objs.length };
+  });
+}
+
+function objetivosDoTime(timeId) {
+  var tid = String(timeId).toLowerCase();
+  return S.d.objetivos.filter(function (o) {
+    if (o.nivel !== 'individuo' && o.time_id === timeId) return true;
+    return (IX.krsPorObj[o.id] || []).some(function (k) { return (IX.contrib[k.id] || []).indexOf(tid) >= 0; });
+  });
+}
+function objetivosDaPessoa(email) {
+  return S.d.objetivos.filter(function (o) {
+    if (o.responsavel_email === email) return true;
+    return (IX.krsPorObj[o.id] || []).some(function (k) {
+      return k.responsavel_email === email || (IX.contrib[k.id] || []).indexOf(email) >= 0;
+    });
+  });
+}
+function progEmpresa() {
+  var emp = S.d.objetivos.filter(function (o) { return o.nivel === 'empresa'; });
+  if (emp.length) {
+    return { p: media(emp.map(function (o) { return IX.objProg[o.id].p; })), porUnidades: false, qtd: emp.length };
+  }
+  var un = S.d.times.filter(function (t) { return t.tipo === 'unidade' && IX.timeProg[t.id].qtd; });
+  return { p: media(un.map(function (t) { return IX.timeProg[t.id].p; })), porUnidades: true, qtd: 0 };
+}
+// Quantas cópias do lote em cada unidade (para "já tem" na replicação)
+function copiasDoLote(repId) {
+  return S.d.objetivos.filter(function (o) { return o.replicacao_id === repId; });
+}
+
+/* ═══════════════════════════ RENDER GERAL ═══════════════════════════ */
+function renderTudo() {
+  var d = S.d, u = d.usuario;
+  $('userName').textContent = u.nome;
+  $('userRole').textContent = ({ admin: 'Admin', gestor: 'Gestor', colaborador: 'Colaborador' })[u.perfil] +
+    (u.timeId && IX.times[u.timeId] ? ' · ' + IX.times[u.timeId].nome : '');
+  $('tabAdmin').style.display = ehAdmin() ? '' : 'none';
+  $('menuNovoReplicar').style.display = ehGestor() ? '' : 'none';
+  $('menuNovoCiclo').style.display = ehAdmin() ? '' : 'none';
+  $('novoWrap').style.display = (cicloAberto() || ehAdmin()) ? '' : 'none';
+
+  var sel = $('selCiclo');
+  sel.innerHTML = d.ciclos.length ? d.ciclos.map(function (c) {
+    return '<option value="' + esc(c.id) + '"' + (d.ciclo && c.id === d.ciclo.id ? ' selected' : '') + '>' +
+      esc(c.nome) + (c.atual ? ' ★' : '') + (c.status === 'encerrado' ? ' (encerrado)' : '') + '</option>';
+  }).join('') : '<option>Nenhum ciclo</option>';
+
+  var info = '';
+  if (d.ciclo) {
+    var c = d.ciclo, i = diaNum(c.data_inicio), f = diaNum(c.data_fim), h = diaNum(d.hoje);
+    var dia = Math.max(0, Math.min(f - i, h - i));
+    info = '<span>' + fmtData(c.data_inicio) + ' → ' + fmtData(c.data_fim) + '</span>' +
+      (h >= i && h <= f ? '<span>dia <b>' + dia + '</b> de ' + (f - i) + ' · esperado <b>' + Math.round(dia / (f - i) * 100) + '%</b></span>' : '') +
+      '<span class="chip ' + (c.status === 'ativo' ? 'verde' : c.status === 'encerrado' ? '' : 'info') + '">' +
+      ({ planejamento: 'Planejamento', ativo: 'Ativo', encerrado: 'Encerrado' })[c.status] + '</span>';
+  }
+  $('cicloInfo').innerHTML = info;
+  $('avisoCiclo').innerHTML = !d.ciclo ? '' :
+    (d.ciclo.status === 'encerrado' ? '<div class="aviso info">🔒 Este ciclo está encerrado: tudo aqui é somente leitura.</div>' : '');
+
+  document.querySelectorAll('#tabsNav .tab-btn').forEach(function (b) { b.classList.toggle('active', b.getAttribute('data-aba') === S.aba); });
+  ['home', 'unidades', 'admin'].forEach(function (a) {
+    $('aba' + a.charAt(0).toUpperCase() + a.slice(1)).classList.toggle('ativa', a === S.aba);
+  });
+  if (S.aba === 'home') renderHome();
+  else if (S.aba === 'unidades') renderUnidades();
+  else if (S.aba === 'admin') renderAdmin();
+}
+
+function irPara(aba) {
+  if (aba === 'admin' && !ehAdmin()) aba = 'home';
+  S.aba = aba;
+  renderTudo();
+  window.scrollTo(0, 0);
+}
+
+function trocarCiclo(id) {
+  busy(true);
+  api('getInitialData', id).then(function (d) { busy(false); fecharDrawer(); aplicarDados(d); }, function (e) {
+    busy(false); toast(msgErro(e), true);
+  });
+}
+
+function semCiclo() {
+  return '<div class="card vazio">Nenhum ciclo de OKRs ainda.' +
+    (ehAdmin() ? '<br><br><button class="save-btn" onclick="abrirFormCiclo()">Criar o primeiro ciclo</button>' :
+      '<br>Fale com o BI para abrir o ciclo.') + '</div>';
+}
+
+/* ═════════════════════════ COMPONENTES ═════════════════════════ */
+function barra(p, status, esp, grossa) {
+  var w = p === null || p === undefined ? 0 : Math.max(0, Math.min(1, p)) * 100;
+  var marca = (esp !== null && esp !== undefined && esp > 0 && esp < 1) ?
+    '<i class="esp" style="left:calc(' + (esp * 100).toFixed(1) + '% - 1px)" title="Esperado hoje: ' + Math.round(esp * 100) + '%"></i>' : '';
+  return '<div class="bar ' + (status || 'neutro') + (grossa ? ' grossa' : '') + '"><span style="width:' + w.toFixed(1) + '%"></span>' + marca + '</div>';
+}
+function chipStatus(st) {
+  return st && st !== 'neutro' ? '<span class="chip ' + st + '">' + STATUS_TX[st] + '</span>' : '';
+}
+function valoresKR(k, pr) {
+  if (k.finalidade === 'entregavel') return pr && pr.valor_atual >= 1 ? '<b>Concluído</b>' : '<b>Pendente</b>';
+  var atual = pr && pr.valor_atual !== null && pr.valor_atual !== undefined ? pr.valor_atual : k.valor_inicial;
+  var meta = k.finalidade === 'manter' && k.tipo_manter === 'faixa' ?
+    fmtVal(k.meta, k.unidade_medida) + ' a ' + fmtVal(k.meta_max, k.unidade_medida) :
+    (k.finalidade === 'manter' ? (k.tipo_manter === 'abaixo' ? '≤ ' : '≥ ') : '') + fmtVal(k.meta, k.unidade_medida);
+  return '<b>' + fmtVal(atual, k.unidade_medida) + '</b> de ' + meta;
+}
+
+function htmlKR(k) {
+  var pr = IX.prog[k.id] || {};
+  var ps = PERSP[pr.perspectiva] || PERSP.nenhuma;
+  var esp = (k.finalidade === 'aumentar' || k.finalidade === 'reduzir') ? pr.esperado : null;
+  return '<div class="kr-row" onclick="abrirKR(' + jsq(k.id) + ')">' +
+    '<div class="kr-persp" title="Perspectiva: ' + esc(ps.tx) + '">' + ps.ic + '</div>' +
+    '<div><div class="kr-title">' + esc(k.titulo) + '</div><div class="kr-sub">' +
+      '<span>👤 ' + esc(nomeDe(k.responsavel_email)) + '</span><span>' + textoAtualizado(pr) + '</span>' +
+      (pr.desatualizado ? '<span class="chip desat">desatualizado</span>' : '') + chipStatus(pr.status) +
+    '</div></div>' +
+    '<div class="kr-vals">' + valoresKR(k, pr) + '</div>' +
+    '<div class="kr-prog">' + barra(pr.p, pr.status, esp) + '<span class="pct" title="' +
+      (pr.real > pr.p ? 'Valor real ' + fmtPct(pr.real) + ' (no cálculo conta até o teto de ' + S.d.config.teto + '%)' : '') + '">' + fmtPct(pr.real) + '</span></div>' +
+    '<div class="kr-acts">' + (k.pode_checkin ? '<button type="button" class="btn-sm" onclick="event.stopPropagation();abrirCheckin(' + jsq(k.id) + ')">Atualizar</button>' : '') + '</div>' +
+  '</div>';
+}
+
+function krsFiltrados(o, filtro) {
+  var krs = IX.krsPorObj[o.id] || [];
+  if (!filtro || filtro === 'todos') return krs;
+  return krs.filter(function (k) {
+    var pr = IX.prog[k.id] || {};
+    if (filtro === 'off') return pr.status === 'vermelho' || pr.status === 'amarelo';
+    if (filtro === 'desat') return pr.desatualizado;
+    if (filtro === 'parciais') return pr.tem_metas_parciais;
+    return true;
+  });
+}
+
+function htmlObjetivo(o, filtro) {
+  var krs = krsFiltrados(o, filtro);
+  if (filtro && filtro !== 'todos' && !krs.length) return '';
+  var pr = IX.objProg[o.id];
+  var pai = o.objetivo_pai_id && IX.obj[o.objetivo_pai_id];
+  var meta = [
+    '<span>' + NIVEL[o.nivel] + (o.nivel !== 'empresa' && nomeTime(o.time_id) ? ' · <b>' + esc(nomeTime(o.time_id)) + '</b>' : '') + '</span>',
+    '<span>👤 <b>' + esc(nomeDe(o.responsavel_email)) + '</b></span>',
+    pai ? '<span>↳ alinhado a <b>' + esc(pai.titulo) + '</b></span>' : '',
+    o.tipo === 'projeto' ? '<span class="chip info">Projeto</span>' : '',
+    o.copias > 1 ? '<span class="chip info" title="Mesmo objetivo criado em lote">🧬 Replicado em ' + o.copias + ' unidades</span>' : '',
+    o.travado ? '<span class="chip desat" title="Só admin edita; check-in liberado">🔒 Travado</span>' : '',
+    o.privado ? '<span class="chip">🙈 Privado</span>' : ''
+  ].join('');
+  var itens = [];
+  var id = jsq(o.id);
+  if (o.pode_editar) itens.push('<button type="button" onclick="fecharMenus();abrirWizardObjetivo(' + id + ')">✏️ Editar</button>');
+  if (o.pode_editar) itens.push('<button type="button" onclick="fecharMenus();abrirFormKR(null,' + id + ')">➕ Adicionar KR</button>');
+  if (o.pode_editar) itens.push('<button type="button" onclick="fecharMenus();duplicarObjetivo(' + id + ')">📄 Duplicar</button>');
+  if (o.pode_replicar && o.nivel === 'time') itens.push('<button type="button" onclick="fecharMenus();abrirReplicar({objetivo:' + id + '})">🧬 Replicar para unidades</button>');
+  if (o.pode_travar) itens.push('<button type="button" onclick="fecharMenus();travarObjetivo(' + id + ',' + (!o.travado) + ')">' + (o.travado ? '🔓 Destravar' : '🔒 Travar') + '</button>');
+  if (o.pode_apagar) itens.push('<hr><button type="button" class="perigo" onclick="fecharMenus();apagarObjetivo(' + id + ')">🗑️ Apagar</button>');
+  var menu = itens.length ? '<div class="kebab-wrap"><button type="button" class="kebab" title="Mais ações" onclick="toggleMenu(event,\'m-' + esc(o.id) + '\')">⋯</button>' +
+    '<div class="menu-pop" id="m-' + esc(o.id) + '">' + itens.join('') + '</div></div>' : '<div></div>';
+  return '<div class="card obj-card" id="obj-' + esc(o.id) + '">' +
+    '<div class="obj-head"><div><div class="obj-title">' + (o.nivel === 'empresa' ? '🏢 ' : '🎯 ') + esc(o.titulo) + '</div>' +
+      '<div class="obj-meta">' + meta + '</div></div>' +
+      '<div class="obj-prog">' + barra(pr.p, pr.status, pr.esp, true) + '<span class="pct">' + fmtPct(pr.p) + '</span></div>' + menu +
+    '</div>' +
+    '<div class="kr-list">' + (krs.length ? krs.map(htmlKR).join('') :
+      '<div class="sem-kr">Nenhum KR ainda' + (o.pode_editar ? ' — use "Adicionar KR".' : '.') + '</div>') + '</div>' +
+    (o.pode_editar && (!filtro || filtro === 'todos') ? '<div class="add-kr"><button type="button" class="btn-link" onclick="abrirFormKR(null,' + id + ')">＋ Adicionar KR</button></div>' : '') +
+  '</div>';
+}
+
+/* ═══════════════════════════ MINHA HOME ═══════════════════════════ */
+function renderHome() {
+  var el = $('abaHome');
+  if (!S.d.ciclo) { el.innerHTML = semCiclo(); return; }
+  var u = S.d.usuario;
+  var meus = objetivosDaPessoa(u.email);
+  var pMeu = media(meus.map(function (o) { return IX.objProg[o.id].p; }));
+  var espMeu = media(meus.map(function (o) { return IX.objProg[o.id].esp; }));
+  var emp = progEmpresa();
+
+  var times = u.meusTimes.map(function (id) { return IX.times[id]; }).filter(Boolean);
+  var htmlTimes = times.length ? times.map(function (t) {
+    var tp = IX.timeProg[t.id];
+    return '<button type="button" class="time-item" onclick="verTime(' + jsq(t.id) + ')"><span class="nm">' + esc(t.nome) +
+      '<span class="rg">' + (tp.qtd ? tp.qtd + ' objetivo' + (tp.qtd > 1 ? 's' : '') : 'sem objetivos') + '</span></span>' +
+      barra(tp.p, tp.status, tp.esp) + '<span class="pct">' + fmtPct(tp.p) + '</span></button>';
+  }).join('') : '<div class="vazio" style="padding:16px">Você ainda não está ligado a um time.' + (u.cadastrado ? '' : '<br>Peça ao BI para cadastrar você.') + '</div>';
+
+  // Pendentes: KRs sob minha responsabilidade sem check-in há mais de DIAS_PENDENTE
+  var pend = [];
+  if (cicloAberto() && diaNum(S.d.hoje) >= diaNum(S.d.ciclo.data_inicio)) {
+    S.d.krs.forEach(function (k) {
+      if (!k.pode_checkin) return;
+      var o = IX.obj[k.objetivo_id];
+      var minha = k.responsavel_email === u.email || (IX.contrib[k.id] || []).indexOf(u.email) >= 0 ||
+        (o && u.timesGestor.indexOf(o.time_id) >= 0);
+      if (!minha) return;
+      var pr = IX.prog[k.id] || {};
+      var dias = pr.qtd ? diasDesde(pr.data_ultimo) : null;
+      if (!pr.qtd || dias > S.d.config.diasPendente) pend.push({ k: k, o: o, dias: dias });
+    });
+  }
+  var htmlPend = pend.length ? pend.map(function (x) {
+    return '<div class="pend-item" onclick="abrirKR(' + jsq(x.k.id) + ')"><div class="pt"><b>' + esc(x.k.titulo) + '</b>' +
+      '<span>' + esc(x.o ? (nomeTime(x.o.time_id) || NIVEL[x.o.nivel]) : '') + ' · ' + (x.dias === null ? 'nunca atualizado' : 'sem check-in há ' + x.dias + ' dias') + '</span></div>' +
+      '<button type="button" class="btn-sm" onclick="event.stopPropagation();abrirCheckin(' + jsq(x.k.id) + ')">Atualizar</button></div>';
+  }).join('') : '';
+
+  el.innerHTML =
+    '<div class="home-grid"><div>' +
+      '<div class="card user-card"><div class="user-top"><div class="avatar">' + esc(iniciais(u.nome)) + '</div><div>' +
+        '<div class="user-nome">' + esc(u.nome) + '</div><div class="user-perfil">' + esc(u.email) + '</div></div></div>' +
+        '<div class="big-pct">' + fmtPct(pMeu) + '<small>meus OKRs no ciclo</small></div>' + barra(pMeu, statusDe(pMeu, espMeu), espMeu, true) +
+      '</div>' +
+      '<div class="sec-t">Seus times</div><div class="card" style="padding:4px 12px">' + htmlTimes + '</div>' +
+      '<div class="sec-t">Empresa</div><div class="card card-b">' +
+        '<div style="display:flex;align-items:center;gap:12px">' + barra(emp.p, 'neutro', null, true) + '<span class="pct">' + fmtPct(emp.p) + '</span></div>' +
+        '<div class="hint">' + (emp.porUnidades ? 'Média das unidades (ainda não há objetivos de nível empresa neste ciclo).' : emp.qtd + ' objetivo(s) de nível empresa.') + '</div>' +
+      '</div>' +
+    '</div><div>' +
+      (pend.length ? '<div class="sec-t" style="margin-top:0">⏰ Pendentes de check-in (' + pend.length + ')</div>' + htmlPend : '') +
+      '<div class="sec-t"' + (pend.length ? '' : ' style="margin-top:0"') + '>Meus objetivos</div>' +
+      (meus.length ? meus.map(function (o) { return htmlObjetivo(o); }).join('') :
+        '<div class="card vazio">Nenhum objetivo em que você seja responsável ou contribuinte neste ciclo.' +
+        (times.length ? '<br><button type="button" class="btn-link" onclick="verTime(' + jsq(times[0].id) + ')">Ver os OKRs de ' + esc(times[0].nome) + ' →</button>' : '') + '</div>') +
+    '</div></div>';
+}
+
+function verTime(id) { S.timeSel = id; S.filtroKR = 'todos'; irPara('unidades'); }
+
+/* ═══════════════════════════ UNIDADES ═══════════════════════════ */
+function renderUnidades() {
+  var el = $('abaUnidades');
+  if (!S.d.ciclo) { el.innerHTML = semCiclo(); return; }
+  var regionais = [];
+  S.d.times.forEach(function (t) { if (t.regional && regionais.indexOf(t.regional) < 0) regionais.push(t.regional); });
+  regionais.sort();
+  if (!S.timeSel) {
+    var u = S.d.usuario;
+    S.timeSel = u.meusTimes[0] || (S.d.times.filter(function (t) { return t.ativo; })[0] || {}).id || 'empresa';
+  }
+  var emp = progEmpresa();
+  el.innerHTML =
+    '<div class="split"><div class="card side">' +
+      '<div class="side-tools">' +
+        '<input class="inp" id="buscaTime" placeholder="🔎 Buscar unidade ou time" value="' + esc(S.busca) + '" oninput="S.busca=this.value;renderListaTimes()">' +
+        '<div class="linha">' +
+          '<select class="inp" onchange="S.tipoTime=this.value;renderListaTimes()">' +
+            [['unidade', 'Unidades'], ['area', 'Áreas'], ['', 'Todos']].map(function (o) {
+              return '<option value="' + o[0] + '"' + (S.tipoTime === o[0] ? ' selected' : '') + '>' + o[1] + '</option>'; }).join('') +
+          '</select>' +
+          '<select class="inp" onchange="S.ordem=this.value;renderListaTimes()">' +
+            [['pct', '% maior'], ['pct_asc', '% menor'], ['nome', 'Nome']].map(function (o) {
+              return '<option value="' + o[0] + '"' + (S.ordem === o[0] ? ' selected' : '') + '>' + o[1] + '</option>'; }).join('') +
+          '</select>' +
+        '</div>' +
+        (regionais.length ? '<select class="inp" onchange="S.regional=this.value;renderListaTimes()"><option value="">Todas as regionais</option>' +
+          regionais.map(function (r) { return '<option' + (S.regional === r ? ' selected' : '') + '>' + esc(r) + '</option>'; }).join('') + '</select>' : '') +
+      '</div>' +
+      '<div class="side-list" id="listaTimes"></div>' +
+      '<div class="empresa-rodape">Atingimento geral: <b>' + fmtPct(emp.p) + '</b>' + (emp.porUnidades ? ' <span title="Média das unidades">(média das unidades)</span>' : '') +
+        '<br>' + esc(S.d.ciclo.nome) + ': ' + fmtData(S.d.ciclo.data_inicio) + ' a ' + fmtData(S.d.ciclo.data_fim) + '</div>' +
+    '</div><div id="painelTime"></div></div>';
+  renderListaTimes();
+  renderPainelTime();
+}
+
+function renderListaTimes() {
+  var b = S.busca.trim().toLowerCase();
+  var lista = S.d.times.filter(function (t) {
+    return t.ativo && (!S.tipoTime || t.tipo === S.tipoTime) && (!S.regional || t.regional === S.regional) &&
+      (!b || t.nome.toLowerCase().indexOf(b) >= 0);
+  });
+  lista.sort(function (a, c) {
+    if (S.ordem === 'nome') return a.nome.localeCompare(c.nome, 'pt-BR');
+    var pa = IX.timeProg[a.id].p, pc = IX.timeProg[c.id].p;
+    pa = pa === null ? -1 : pa; pc = pc === null ? -1 : pc;
+    return S.ordem === 'pct_asc' ? pa - pc : pc - pa;
+  });
+  var emp = progEmpresa();
+  var html = (!b || 'empresa'.indexOf(b) >= 0 ? '<button type="button" class="time-item' + (S.timeSel === 'empresa' ? ' sel' : '') + '" onclick="selTime(\'empresa\')">' +
+    '<span class="nm">🏢 Empresa<span class="rg">objetivos de nível empresa</span></span>' + barra(emp.p, 'neutro') + '<span class="pct">' + fmtPct(emp.p) + '</span></button>' : '') +
+    lista.map(function (t) {
+      var tp = IX.timeProg[t.id];
+      return '<button type="button" class="time-item' + (S.timeSel === t.id ? ' sel' : '') + '" onclick="selTime(' + jsq(t.id) + ')">' +
+        '<span class="nm">' + esc(t.nome) + '<span class="rg">' + esc(t.regional || (t.tipo === 'area' ? 'Área' : 'Unidade')) + '</span></span>' +
+        barra(tp.p, tp.status, tp.esp) + '<span class="pct">' + fmtPct(tp.p) + '</span></button>';
+    }).join('');
+  $('listaTimes').innerHTML = html || '<div class="vazio">Nada encontrado.</div>';
+}
+
+function selTime(id) {
+  S.timeSel = id;
+  renderListaTimes();
+  renderPainelTime();
+  if (window.innerWidth < 1100) $('painelTime').scrollIntoView({ behavior: 'smooth' });
+}
+
+function setFiltroKR(f) { S.filtroKR = f; renderPainelTime(); }
+
+function renderPainelTime() {
+  var el = $('painelTime');
+  var u = S.d.usuario;
+  var filtros = '<div class="seg">' + [['todos', 'Todos'], ['off', 'Off track'], ['desat', 'Desatualizados'], ['parciais', 'Com metas parciais']].map(function (f) {
+    return '<button type="button" class="' + (S.filtroKR === f[0] ? 'on' : '') + '" onclick="setFiltroKR(\'' + f[0] + '\')">' + f[1] + '</button>';
+  }).join('') + '</div>';
+
+  if (S.timeSel === 'empresa') {
+    var objs = S.d.objetivos.filter(function (o) { return o.nivel === 'empresa'; });
+    var emp = progEmpresa();
+    el.innerHTML = '<div class="painel-h"><div><h2>🏢 Empresa</h2><div class="sub">Objetivos de nível empresa · base do Mapa Estratégico</div></div>' +
+      '<div class="painel-prog">' + barra(emp.p, 'neutro', null, true) + '<span class="pct">' + fmtPct(emp.p) + '</span></div>' +
+      '<div class="acoes">' + (ehAdmin() && cicloAberto() ? '<button type="button" class="save-btn" onclick="abrirWizardObjetivo(null,{nivel:\'empresa\'})">＋ Objetivo da empresa</button>' : '') + '</div></div>' +
+      '<div style="margin-bottom:14px">' + filtros + '</div>' +
+      (objs.length ? objs.map(function (o) { return htmlObjetivo(o, S.filtroKR); }).join('') || '<div class="card vazio">Nenhum KR com esse filtro.</div>' :
+        '<div class="card vazio">Nenhum objetivo de nível empresa neste ciclo.' + (emp.porUnidades ? '<br>O atingimento geral está usando a média das unidades.' : '') + '</div>');
+    return;
+  }
+  var t = IX.times[S.timeSel];
+  if (!t) { el.innerHTML = '<div class="card vazio">Escolha uma unidade ou time na lista.</div>'; return; }
+  var tp = IX.timeProg[t.id];
+  var objs = objetivosDoTime(t.id);
+  var indiv = S.d.objetivos.filter(function (o) { return o.nivel === 'individuo' && o.time_id === t.id; });
+  var podeCriar = cicloAberto() && (ehAdmin() || u.timesGestor.indexOf(t.id) >= 0);
+  var corpo = objs.map(function (o) { return htmlObjetivo(o, S.filtroKR); }).join('');
+  var corpoInd = indiv.map(function (o) { return htmlObjetivo(o, S.filtroKR); }).join('');
+  el.innerHTML = '<div class="painel-h"><div><h2>' + esc(t.nome) + '</h2><div class="sub">' +
+      esc([t.tipo === 'area' ? 'Área' : 'Unidade', t.regional, t.lider_email ? 'Líder: ' + nomeDe(t.lider_email) : ''].filter(Boolean).join(' · ')) + '</div></div>' +
+      '<div class="painel-prog">' + barra(tp.p, tp.status, tp.esp, true) + '<span class="pct">' + fmtPct(tp.p) + '</span></div>' +
+      '<div class="acoes">' +
+        (ehGestor() && cicloAberto() ? '<button type="button" class="export-csv-btn" onclick="abrirReplicar()">🧬 Replicar para unidades</button>' : '') +
+        (podeCriar ? '<button type="button" class="save-btn" onclick="abrirWizardObjetivo(null,{time_id:' + jsq(t.id) + '})">＋ Objetivo</button>' : '') +
+      '</div></div>' +
+    '<div style="margin-bottom:14px">' + filtros + '</div>' +
+    (objs.length ? (corpo || '<div class="card vazio">Nenhum KR com esse filtro.</div>') :
+      '<div class="card vazio"><b>' + esc(t.nome) + '</b> ainda não tem objetivos neste ciclo.' +
+      (podeCriar ? '<br>Crie um objetivo ou use "Replicar para unidades" para aplicar o modelo padrão.' : '') + '</div>') +
+    (corpoInd ? '<div class="sec-t">Objetivos individuais</div>' + corpoInd : '');
+}
+
+/* ═══════════════════════ DETALHE DO KR (drawer) ═══════════════════════ */
+function abrirKR(id) {
+  var k = IX.kr[id];
+  if (!k) { toast('Este KR não está no ciclo aberto (ou é privado).', true); return; }
+  fecharMenus();
+  S.drawerKr = id; S.detalhe = null; S.drTab = 'atividades';
+  renderDrawer();
+  $('drawer').classList.add('open'); $('drawerBg').classList.add('open');
+  $('drawer').setAttribute('aria-hidden', 'false');
+  carregarDetalhe(id);
+}
+function carregarDetalhe(id) {
+  api('getDetalheKR', id).then(function (det) {
+    if (S.drawerKr === id) { S.detalhe = det; renderDrawer(); }
+  }, function (e) { toast(msgErro(e), true); });
+}
+function fecharDrawer() {
+  S.drawerKr = null; S.detalhe = null;
+  $('drawer').classList.remove('open'); $('drawerBg').classList.remove('open');
+  $('drawer').setAttribute('aria-hidden', 'true');
+  if (GRAF) { GRAF.destroy(); GRAF = null; }
+}
+
+function renderDrawer() {
+  var k = IX.kr[S.drawerKr];
+  if (!k) return;
+  var o = IX.obj[k.objetivo_id];
+  var pr = IX.prog[k.id] || {};
+  var ps = PERSP[pr.perspectiva] || PERSP.nenhuma;
+  var c = S.d.ciclo;
+  var planejadoHoje = valorPlanejadoHoje(k);
+  var atual = pr.valor_atual !== null && pr.valor_atual !== undefined ? pr.valor_atual : k.valor_inicial;
+  var nums = k.finalidade === 'entregavel' ?
+    numBox('Situação', pr.valor_atual >= 1 ? 'Concluído' : 'Pendente', textoAtualizado(pr)) +
+    numBox('Progresso', fmtPct(pr.real), '') + numBox('Perspectiva', ps.ic, ps.tx) + numBox('Fim do ciclo', fmtData(c.data_fim), '') :
+    numBox('Realizado', fmtVal(atual, k.unidade_medida), textoAtualizado(pr)) +
+    numBox('Meta', k.tipo_manter === 'faixa' ? fmtVal(k.meta, k.unidade_medida) + ' a ' + fmtVal(k.meta_max, k.unidade_medida) : fmtVal(k.meta, k.unidade_medida),
+      k.finalidade === 'manter' ? MANTER[k.tipo_manter] : 'inicial ' + fmtVal(k.valor_inicial, k.unidade_medida)) +
+    numBox('Progresso', fmtPct(pr.real), pr.real > pr.p ? 'conta ' + fmtPct(pr.p) + ' no cálculo' : (pr.esperado ? 'esperado ' + fmtPct(pr.esperado) : '')) +
+    numBox('Planejado hoje', planejadoHoje === null ? '—' : fmtVal(planejadoHoje, k.unidade_medida), ps.ic + ' ' + ps.tx);
+
+  var acoes = (k.pode_checkin ? '<button type="button" class="save-btn" onclick="abrirCheckin(' + jsq(k.id) + ')">Atualizar indicador</button>' : '') +
+    (k.pode_editar ? '<button type="button" class="btn-ghost" onclick="abrirFormKR(' + jsq(k.id) + ')">✏️ Editar KR</button>' +
+      '<button type="button" class="btn-ghost" onclick="apagarKR(' + jsq(k.id) + ')">🗑️ Apagar</button>' : '');
+
+  var tab = S.drTab;
+  var conteudo;
+  if (tab === 'info') conteudo = htmlInfoKR(k, o);
+  else conteudo = htmlFeed(k);
+
+  $('drawer').innerHTML =
+    '<div class="dr-head"><div class="t"><div class="obj">' + (o ? '🎯 ' + esc(o.titulo) + (o.time_id ? ' · ' + esc(nomeTime(o.time_id)) : '') : '') + '</div>' +
+      '<h3>' + esc(k.titulo) + '</h3>' +
+      '<div style="margin-top:8px;display:flex;gap:6px;flex-wrap:wrap">' + chipStatus(pr.status) + (pr.desatualizado ? '<span class="chip desat">desatualizado</span>' : '') +
+        '<span class="chip">' + FIN[k.finalidade].ic + ' ' + FIN[k.finalidade].tx + '</span></div></div>' +
+      '<button type="button" class="x" onclick="fecharDrawer()" title="Fechar">✕</button></div>' +
+    '<div class="dr-body">' +
+      '<div class="dr-nums">' + nums + '</div>' +
+      (acoes ? '<div class="dr-acoes">' + acoes + '</div>' : '') +
+      (k.finalidade !== 'entregavel' ? '<div class="chart-box"><canvas id="grafKR"></canvas></div>' : '') +
+      '<div class="dr-tabs seg"><button type="button" class="' + (tab !== 'info' ? 'on' : '') + '" onclick="S.drTab=\'atividades\';renderDrawer()">Atividades</button>' +
+        '<button type="button" class="' + (tab === 'info' ? 'on' : '') + '" onclick="S.drTab=\'info\';renderDrawer()">Mais informações</button></div>' +
+      '<div class="card card-b">' + conteudo + '</div>' +
+    '</div>';
+  if (k.finalidade !== 'entregavel') desenharGrafico(k);
+}
+function numBox(l, v, s) {
+  return '<div class="num-box"><div class="l">' + esc(l) + '</div><div class="v">' + esc(v) + '</div>' + (s ? '<div class="s">' + esc(s) + '</div>' : '') + '</div>';
+}
+
+// Planejado para hoje (linear do valor inicial à meta; com metas parciais, interpola entre elas)
+function valorPlanejadoHoje(k) {
+  return valorPlanejadoEm(k, S.d.hoje);
+}
+function valorPlanejadoEm(k, data) {
+  if (k.finalidade !== 'aumentar' && k.finalidade !== 'reduzir') return null;
+  var c = S.d.ciclo, i = diaNum(c.data_inicio), f = diaNum(c.data_fim), h = diaNum(data);
+  if (k.valor_inicial === null || k.meta === null || f <= i) return null;
+  var pts = pontosPlanejados(k);
+  if (h <= pts[0].x + i) return pts[0].y;
+  for (var n = 1; n < pts.length; n++) {
+    var a = pts[n - 1], b = pts[n];
+    if (h - i <= b.x) return a.y + (b.y - a.y) * ((h - i - a.x) / Math.max(1, b.x - a.x));
+  }
+  return pts[pts.length - 1].y;
+}
+function pontosPlanejados(k) {
+  var c = S.d.ciclo, i = diaNum(c.data_inicio), f = diaNum(c.data_fim);
+  var pts = [{ x: 0, y: k.valor_inicial }];
+  var metas = (S.detalhe && S.detalhe.krId === k.id) ? S.detalhe.metas : [];
+  metas.forEach(function (m) { if (m.valor !== null) pts.push({ x: diaNum(m.data) - i, y: m.valor }); });
+  if (!pts.length || pts[pts.length - 1].x < f - i) pts.push({ x: f - i, y: k.meta });
+  return pts;
+}
+
+function htmlInfoKR(k, o) {
+  var contrib = (IX.contrib[k.id] || []).map(function (r) { return IX.times[r] ? IX.times[r].nome : (IX.times[Object.keys(IX.times).filter(function (id) { return id.toLowerCase() === r; })[0]] || {}).nome || nomeDe(r); });
+  var linhas = [
+    ['Descrição', k.descricao || '—'],
+    ['Finalidade', FIN[k.finalidade].tx + (k.finalidade === 'manter' ? ' · ' + MANTER[k.tipo_manter] : '')],
+    ['Valor inicial', k.finalidade === 'entregavel' ? '—' : fmtVal(k.valor_inicial, k.unidade_medida)],
+    ['Meta', k.finalidade === 'entregavel' ? 'Concluir' : (k.tipo_manter === 'faixa' ? fmtVal(k.meta, k.unidade_medida) + ' a ' + fmtVal(k.meta_max, k.unidade_medida) : fmtVal(k.meta, k.unidade_medida))],
+    ['Unidade de medida', k.unidade_medida || '—'],
+    ['Responsável', nomeDe(k.responsavel_email)],
+    ['Contribuintes', contrib.length ? contrib.join(', ') : '—'],
+    ['Fonte do dado', k.fonte_dado || 'Manual'],
+    ['Objetivo', o ? o.titulo : '—'],
+    ['Replicação', k.replicacao_id ? 'Faz parte de um lote (' + ((o && o.copias) || 1) + ' unidades)' : '—']
+  ];
+  return '<dl class="info-lista">' + linhas.map(function (l) { return '<dt>' + esc(l[0]) + '</dt><dd>' + esc(l[1]) + '</dd>'; }).join('') + '</dl>';
+}
+
+function htmlFeed(k) {
+  var coment = cicloAberto() ? '<div class="coment-box"><textarea class="inp" id="novoComent" placeholder="Escreva um comentário…"></textarea>' +
+    '<button type="button" class="btn-sm" onclick="enviarComentario()">Enviar</button></div>' : '';
+  if (!S.detalhe) return '<div class="vazio">Carregando atividades…</div>';
+  var itens = [];
+  S.detalhe.checkins.forEach(function (c) {
+    var ps = PERSP[c.perspectiva];
+    var oque = c.valor === null ? 'comentou' :
+      (k.finalidade === 'entregavel' ? (c.valor >= 1 ? 'marcou como <b>concluído</b>' : 'marcou como <b>pendente</b>') :
+        'atualizou para <b>' + esc(fmtVal(c.valor, k.unidade_medida)) + '</b> em ' + fmtData(c.data)) +
+      (c.origem === 'automatico' ? ' <span class="chip info">automático</span>' : '');
+    itens.push({ quando: c.criado_em || c.data, autor: c.autor, html: oque +
+      (ps && c.valor !== null && c.perspectiva !== 'nenhuma' ? '<br>' + ps.ic + ' ' + esc(ps.tx) : ''), coment: c.comentario });
+  });
+  S.detalhe.edicoes.forEach(function (e) {
+    var tx = e.acao === 'criar' ? 'criou o KR' : (e.mudancas.length ? 'editou: ' + e.mudancas.map(function (m) {
+      return '<b>' + esc(m.campo.replace(/_/g, ' ')) + '</b> ' + esc(m.de === null || m.de === undefined || m.de === '' ? '—' : m.de) + ' → ' + esc(m.para === null || m.para === undefined || m.para === '' ? '—' : m.para);
+    }).join(' · ') : 'editou o KR');
+    itens.push({ quando: e.quando, autor: e.autor, html: tx, coment: '' });
+  });
+  itens.sort(function (a, b) { return String(b.quando).localeCompare(String(a.quando)); });
+  return coment + (itens.length ? itens.map(function (i) {
+    return '<div class="feed-item"><div class="avatar sm">' + esc(iniciais(nomeDe(i.autor))) + '</div><div class="fx">' +
+      '<div class="quem">' + esc(nomeDe(i.autor)) + '<span class="quando">' + fmtData(i.quando) + '</span></div>' +
+      '<div class="o-que">' + i.html + '</div>' + (i.coment ? '<div class="coment">' + esc(i.coment) + '</div>' : '') + '</div></div>';
+  }).join('') : '<div class="vazio">Nenhuma atividade ainda.</div>');
+}
+
+function enviarComentario() {
+  var t = $('novoComent').value.trim();
+  if (!t) return;
+  var id = S.drawerKr;
+  busy(true);
+  api('comentarKR', id, t).then(function (det) { busy(false); if (S.drawerKr === id) { S.detalhe = det; renderDrawer(); } toast('Comentário enviado.'); },
+    function (e) { busy(false); toast(msgErro(e), true); });
+}
+
+/* Gráfico planejado × realizado (Chart.js). Eixo x = dias desde o início do ciclo. */
+function coresDoTema() {
+  var cs = getComputedStyle(document.documentElement);
+  var v = function (n) { return cs.getPropertyValue(n).trim(); };
+  return { texto: v('--gray-600'), grade: v('--gray-200'), titulo: v('--text') };
+}
+function desenharGrafico(k) {
+  if (GRAF) { GRAF.destroy(); GRAF = null; }
+  var cv = $('grafKR');
+  if (!cv || typeof Chart === 'undefined') return;
+  var c = S.d.ciclo, i = diaNum(c.data_inicio), f = diaNum(c.data_fim);
+  var cor = coresDoTema();
+  var planejado = [];
+  if (k.finalidade === 'manter') {
+    planejado = [{ x: 0, y: k.meta }, { x: f - i, y: k.meta }];
+  } else planejado = pontosPlanejados(k);
+  var real = [{ x: 0, y: k.valor_inicial }];
+  if (S.detalhe && S.detalhe.krId === k.id) {
+    S.detalhe.checkins.filter(function (x) { return x.valor !== null; })
+      .sort(function (a, b) { return (a.data + a.criado_em).localeCompare(b.data + b.criado_em); })
+      .forEach(function (x) { real.push({ x: diaNum(x.data) - i, y: x.valor }); });
+  } else {
+    var pr = IX.prog[k.id] || {};
+    if (pr.qtd) real.push({ x: diaNum(pr.data_ultimo) - i, y: pr.valor_atual });
+  }
+  real = real.filter(function (p) { return p.y !== null && p.y !== undefined; });
+  var datasets = [
+    { label: 'Planejado', data: planejado, borderColor: '#3d6b99', backgroundColor: '#3d6b99', borderDash: [6, 5], pointRadius: 0, borderWidth: 2, tension: 0 },
+    { label: 'Realizado', data: real, borderColor: '#f59e0b', backgroundColor: '#f59e0b', pointRadius: 4, borderWidth: 2.5, tension: 0 }
+  ];
+  if (k.finalidade === 'manter' && k.tipo_manter === 'faixa') {
+    datasets.splice(1, 0, { label: 'Máximo', data: [{ x: 0, y: k.meta_max }, { x: f - i, y: k.meta_max }], borderColor: '#3d6b99', borderDash: [2, 4], pointRadius: 0, borderWidth: 1.5 });
+  }
+  GRAF = new Chart(cv, {
+    type: 'line',
+    data: { datasets: datasets },
+    options: {
+      responsive: true, maintainAspectRatio: false, animation: false, parsing: false,
+      interaction: { mode: 'nearest', intersect: false },
+      plugins: {
+        legend: { labels: { color: cor.texto, usePointStyle: true, boxWidth: 8 } },
+        tooltip: { callbacks: {
+          title: function (it) { return it.length ? fmtData(dataDoDia(i + it[0].parsed.x)) : ''; },
+          label: function (it) { return it.dataset.label + ': ' + fmtVal(it.parsed.y, k.unidade_medida); }
+        } }
+      },
+      scales: {
+        x: { type: 'linear', min: 0, max: f - i, ticks: { color: cor.texto, maxTicksLimit: 7, callback: function (v) { return fmtData(dataDoDia(i + v)).slice(0, 5); } }, grid: { color: cor.grade } },
+        y: { ticks: { color: cor.texto, callback: function (v) { return fmtVal(v, k.unidade_medida); } }, grid: { color: cor.grade } }
+      }
+    }
+  });
+}
+function dataDoDia(n) {
+  var d = new Date(Math.round(n) * 864e5);
+  return d.getUTCFullYear() + '-' + ('0' + (d.getUTCMonth() + 1)).slice(-2) + '-' + ('0' + d.getUTCDate()).slice(-2);
+}
+// Redesenha o gráfico ao trocar o tema (canvas não segue o CSS)
+new MutationObserver(function () {
+  if (S.drawerKr && IX.kr[S.drawerKr] && IX.kr[S.drawerKr].finalidade !== 'entregavel') desenharGrafico(IX.kr[S.drawerKr]);
+}).observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] });
+
+/* ═════════════════════════ CHECK-IN ═════════════════════════ */
+function abrirCheckin(id) {
+  var k = IX.kr[id];
+  if (!k) return;
+  var pr = IX.prog[k.id] || {};
+  S.ck = { k: k, persp: pr.perspectiva || 'nenhuma', concluido: pr.valor_atual >= 1 };
+  var ph = valorPlanejadoHoje(k);
+  var atual = pr.valor_atual !== null && pr.valor_atual !== undefined ? pr.valor_atual : k.valor_inicial;
+  var campoValor = k.finalidade === 'entregavel' ?
+    '<div class="opts c2" id="ckEnt">' + optHtml('ckEnt', true, '✅', 'Concluído', '', S.ck.concluido) + optHtml('ckEnt', false, '⏳', 'Ainda não', '', !S.ck.concluido) + '</div>' :
+    '<input class="inp" id="ckValor" inputmode="decimal" placeholder="Valor acumulado até a data" value="">' +
+    '<div class="hint">Valor <b>acumulado</b>' + (k.unidade_medida ? ' em ' + esc(k.unidade_medida) : '') + '. Meta: ' + valoresKR(k, pr).replace(/<[^>]+>/g, '') + '.</div>';
+  abrirModal(
+    '<div class="modal-title">Atualizar indicador</div><div class="modal-sub">' + esc(k.titulo) + '</div>' +
+    (k.finalidade !== 'entregavel' ? '<div class="row2" style="margin-top:14px">' + numBox('Realizado atual', fmtVal(atual, k.unidade_medida), textoAtualizado(pr)) +
+      numBox('Planejado para hoje', ph === null ? '—' : fmtVal(ph, k.unidade_medida), '') + '</div>' : '') +
+    '<div class="field"><label class="lbl">' + (k.finalidade === 'entregavel' ? 'Situação' : 'Novo valor') + '</label>' + campoValor + '</div>' +
+    '<div class="field"><label class="lbl">Data de referência</label><input class="inp" type="date" id="ckData" value="' + S.d.hoje + '" max="' + S.d.hoje + '"></div>' +
+    '<div class="field"><label class="lbl">Perspectiva</label><div class="opts" id="ckPersp">' +
+      Object.keys(PERSP).map(function (p) { return optHtml('ckPersp', p, PERSP[p].ic, PERSP[p].tx, '', S.ck.persp === p); }).join('') + '</div></div>' +
+    '<div class="field"><label class="lbl">Comentário <small>(opcional)</small></label><textarea class="inp" id="ckComent" placeholder="O que aconteceu, o que vem por aí…"></textarea></div>' +
+    '<div id="ckErr"></div>' +
+    '<div class="modal-actions"><button type="button" class="btn-ghost" onclick="fecharModal()">Cancelar</button>' +
+    '<button type="button" class="save-btn" onclick="salvarCheckin()">Salvar check-in</button></div>');
+  var v = $('ckValor'); if (v) v.focus();
+}
+function optHtml(grupo, valor, ic, tx, sub, on) {
+  return '<button type="button" class="opt' + (on ? ' on' : '') + '" data-v="' + esc(JSON.stringify(valor)) + '" onclick="escolherOpt(this,\'' + grupo + '\')">' +
+    '<span class="ic">' + ic + '</span>' + esc(tx) + (sub ? '<small>' + esc(sub) + '</small>' : '') + '</button>';
+}
+// Opção de grupo (botões): guarda o valor no estado do formulário aberto
+function escolherOpt(btn, grupo) {
+  btn.parentNode.querySelectorAll('.opt').forEach(function (b) { b.classList.remove('on'); });
+  btn.classList.add('on');
+  var v = JSON.parse(btn.getAttribute('data-v'));
+  if (grupo === 'ckPersp') S.ck.persp = v;
+  else if (grupo === 'ckEnt') S.ck.concluido = v;
+  else if (grupo === 'fkFin') { S.fk.d.finalidade = v; if (v === 'manter' && !S.fk.d.tipo_manter) S.fk.d.tipo_manter = 'acima'; renderFormKR(); }
+  else if (grupo === 'fkMan') { S.fk.d.tipo_manter = v; renderFormKR(); }
+  else if (grupo === 'wzTipo') { S.wz.d.tipo = v; }
+  else if (grupo === 'wzNivel') { wzNivel(v); }
+  else if (grupo === 'rpOrigem') { S.rp.origem = v; renderReplicar(); }
+  else if (grupo === 'tmTipo') { S.tm.tipo = v; }
+}
+function salvarCheckin() {
+  var k = S.ck.k;
+  var valor = k.finalidade === 'entregavel' ? (S.ck.concluido ? 1 : 0) : parseNum($('ckValor').value);
+  if (valor === null) { $('ckErr').innerHTML = '<div class="err-box">Preencha o novo valor (só números).</div>'; return; }
+  var data = $('ckData').value;
+  if (!data || data > S.d.hoje) { $('ckErr').innerHTML = '<div class="err-box">A data não pode ficar vazia nem ser no futuro.</div>'; return; }
+  gravar('registrarCheckin', { kr_id: k.id, valor: valor, data_referencia: data, perspectiva: S.ck.persp, comentario: $('ckComent').value })
+    .then(function () {
+      fecharModal();
+      toast('Check-in registrado.');
+      if (S.drawerKr === k.id) carregarDetalhe(k.id);
+    }, nada);
+}
+
+/* ═══════════════════ ASSISTENTE: NOVO OBJETIVO ═══════════════════ */
+function timesQuePossoUsar(nivel) {
+  var u = S.d.usuario;
+  return S.d.times.filter(function (t) {
+    if (!t.ativo) return false;
+    if (ehAdmin()) return true;
+    if (u.timesGestor.indexOf(t.id) >= 0) return true;
+    return nivel === 'individuo' && t.id === u.timeId;
+  });
+}
+function abrirWizardObjetivo(id, pre) {
+  if (!S.d.ciclo) { toast('Crie um ciclo primeiro.', true); return; }
+  if (!cicloAberto()) { toast('Ciclo encerrado: somente leitura.', true); return; }
+  var u = S.d.usuario;
+  var o = id ? IX.obj[id] : null;
+  pre = pre || {};
+  var nivelPadrao = pre.nivel || (ehGestor() ? 'time' : 'individuo');
+  var d = o ? {
+    tipo: o.tipo, titulo: o.titulo, nivel: o.nivel, time_id: o.time_id, responsavel_email: o.responsavel_email,
+    descricao: o.descricao, privado: o.privado, objetivo_pai_id: o.objetivo_pai_id
+  } : { tipo: 'resultado', titulo: '', nivel: nivelPadrao, time_id: pre.time_id || '', responsavel_email: '', descricao: '', privado: false, objetivo_pai_id: '' };
+  if (!o) {
+    var opcoes = timesQuePossoUsar(d.nivel);
+    if (!d.time_id || !opcoes.some(function (t) { return t.id === d.time_id; })) d.time_id = (opcoes.filter(function (t) { return u.meusTimes.indexOf(t.id) >= 0; })[0] || opcoes[0] || {}).id || '';
+    d.responsavel_email = d.nivel === 'individuo' ? u.email : ((IX.times[d.time_id] || {}).lider_email || u.email);
+  }
+  S.wz = { id: id || null, passo: 1, d: d, original: o ? { titulo: o.titulo, descricao: o.descricao } : null };
+  renderWizard();
+}
+function wzNivel(v) {
+  var d = S.wz.d, u = S.d.usuario;
+  d.nivel = v;
+  if (v === 'individuo') d.responsavel_email = d.responsavel_email || u.email;
+  var ops = timesQuePossoUsar(v);
+  if (v !== 'empresa' && !ops.some(function (t) { return t.id === d.time_id; })) d.time_id = (ops[0] || {}).id || '';
+  renderWizard();
+}
+function renderWizard() {
+  var w = S.wz, d = w.d, u = S.d.usuario;
+  var passos = ['Geral', 'Fundamentação', 'Mais detalhes', 'Revisão'];
+  var steps = '<div class="steps">' + passos.map(function (p, i) {
+    var n = i + 1;
+    return '<button type="button" class="step' + (n === w.passo ? ' on' : (n < w.passo ? ' done' : '')) + '"' + (n < w.passo ? ' onclick="S.wz.passo=' + n + ';renderWizard()"' : '') +
+      '><span class="n">' + (n < w.passo ? '✓' : n) + '</span>' + p + '</button>';
+  }).join('') + '</div>';
+  var corpo = '';
+  if (w.passo === 1) {
+    var niveis = [['time', '👥', 'Time', 'unidade ou área'], ['individuo', '🙋', 'Individual', 'uma pessoa']];
+    if (ehAdmin()) niveis.unshift(['empresa', '🏢', 'Empresa', 'toda a rede']);
+    var times = timesQuePossoUsar(d.nivel);
+    corpo = '<div class="field"><label class="lbl">Tipo</label><div class="opts c2">' +
+        optHtml('wzTipo', 'resultado', '🎯', 'Resultado', 'chegar a um número', d.tipo === 'resultado') +
+        optHtml('wzTipo', 'projeto', '🧩', 'Projeto', 'entregar algo', d.tipo === 'projeto') + '</div></div>' +
+      '<div class="field"><label class="lbl">Título do objetivo</label><input class="inp" id="wzTitulo" maxlength="300" value="' + esc(d.titulo) + '" oninput="S.wz.d.titulo=this.value" placeholder="Ex.: Ser a escola que nenhum aluno quer deixar"></div>' +
+      '<div class="field"><label class="lbl">Nível</label><div class="opts ' + (niveis.length === 3 ? 'c3' : 'c2') + '">' +
+        niveis.map(function (n) { return optHtml('wzNivel', n[0], n[1], n[2], n[3], d.nivel === n[0]); }).join('') + '</div></div>' +
+      (d.nivel !== 'empresa' ? '<div class="field"><label class="lbl">Time</label><select class="inp" onchange="S.wz.d.time_id=this.value">' +
+        (times.length ? times.map(function (t) { return '<option value="' + esc(t.id) + '"' + (t.id === d.time_id ? ' selected' : '') + '>' + esc(t.nome) + '</option>'; }).join('') : '<option value="">Nenhum time disponível para você</option>') +
+        '</select></div>' : '') +
+      '<div class="field"><label class="lbl">Responsável</label>' + selectPessoa('S.wz.d.responsavel_email=this.value', d.responsavel_email) + '</div>';
+  } else if (w.passo === 2) {
+    corpo = '<div class="field"><label class="lbl">Por que este objetivo importa? <small>(descrição)</small></label>' +
+      '<textarea class="inp" id="wzDesc" style="min-height:160px" oninput="S.wz.d.descricao=this.value" placeholder="Contexto, problema que resolve, como se conecta à estratégia…">' + esc(d.descricao) + '</textarea></div>';
+  } else if (w.passo === 3) {
+    var pais = S.d.objetivos.filter(function (o) {
+      if (o.id === w.id) return false;
+      if (d.nivel === 'empresa') return false;
+      if (d.nivel === 'time') return o.nivel === 'empresa';
+      return o.nivel === 'empresa' || o.nivel === 'time';
+    });
+    corpo = '<div class="field"><label class="lbl">Alinhado a <small>(objetivo pai — monta o Mapa Estratégico)</small></label>' +
+      '<select class="inp" onchange="S.wz.d.objetivo_pai_id=this.value"' + (d.nivel === 'empresa' ? ' disabled' : '') + '><option value="">— Sem alinhamento —</option>' +
+      pais.map(function (o) { return '<option value="' + esc(o.id) + '"' + (o.id === d.objetivo_pai_id ? ' selected' : '') + '>' + esc(NIVEL[o.nivel] + ' · ' + (o.time_id ? nomeTime(o.time_id) + ' · ' : '') + o.titulo) + '</option>'; }).join('') +
+      '</select>' + (d.nivel === 'empresa' ? '<div class="hint">Objetivo de empresa fica no topo do mapa.</div>' : (pais.length ? '' : '<div class="hint">Ainda não há objetivo de nível acima para alinhar.</div>')) + '</div>' +
+      '<div class="field"><label class="check-line"><input type="checkbox"' + (d.privado ? ' checked' : '') + ' onchange="S.wz.d.privado=this.checked"> 🙈 Objetivo privado</label>' +
+      '<div class="hint">Privado: só o responsável, o gestor do time, quem participa dos KRs e o BI veem.</div></div>';
+  } else {
+    var pai = d.objetivo_pai_id && IX.obj[d.objetivo_pai_id];
+    corpo = '<div class="revisao"><dl>' +
+      '<dt>Tipo</dt><dd>' + (d.tipo === 'projeto' ? 'Projeto' : 'Resultado') + '</dd>' +
+      '<dt>Título</dt><dd>' + esc(d.titulo) + '</dd>' +
+      '<dt>Nível</dt><dd>' + NIVEL[d.nivel] + (d.nivel !== 'empresa' ? ' · ' + esc(nomeTime(d.time_id)) : '') + '</dd>' +
+      '<dt>Responsável</dt><dd>' + esc(nomeDe(d.responsavel_email)) + '</dd>' +
+      '<dt>Descrição</dt><dd>' + esc(d.descricao || '—') + '</dd>' +
+      '<dt>Alinhado a</dt><dd>' + esc(pai ? pai.titulo : '—') + '</dd>' +
+      '<dt>Privado</dt><dd>' + (d.privado ? 'Sim' : 'Não') + '</dd></dl></div>' +
+      (!w.id ? '<div class="hint">Depois de criar, você já acrescenta os KRs.</div>' : '');
+  }
+  abrirModal(
+    '<div class="modal-title">' + (w.id ? 'Editar objetivo' : 'Novo objetivo') + '</div><div class="modal-sub">' + esc(S.d.ciclo.nome) + '</div>' + steps + corpo +
+    '<div id="wzErr"></div>' +
+    '<div class="modal-actions">' + (w.passo > 1 ? '<button type="button" class="btn-ghost" style="margin-right:auto" onclick="S.wz.passo--;renderWizard()">← Voltar</button>' : '') +
+      '<button type="button" class="btn-ghost" onclick="fecharModal()">Cancelar</button>' +
+      (w.passo < 4 ? '<button type="button" class="save-btn" onclick="wzProximo()">Próximo →</button>' :
+        '<button type="button" class="save-btn" onclick="salvarWizard()">' + (w.id ? 'Salvar' : 'Criar objetivo') + '</button>') + '</div>', 'largo');
+  var t = $('wzTitulo'); if (t && !t.value) t.focus();
+}
+function selectPessoa(onchange, valor, vazio) {
+  var ativos = S.d.colaboradores.filter(function (c) { return c.ativo || c.email === valor; });
+  var tem = ativos.some(function (c) { return c.email === valor; });
+  return '<select class="inp" onchange="' + onchange + '">' + (vazio ? '<option value="">' + esc(vazio) + '</option>' : '') +
+    (valor && !tem ? '<option value="' + esc(valor) + '" selected>' + esc(valor) + '</option>' : '') +
+    ativos.map(function (c) {
+      return '<option value="' + esc(c.email) + '"' + (c.email === valor ? ' selected' : '') + '>' + esc(c.nome) + (IX.times[c.time_id] ? ' · ' + esc(IX.times[c.time_id].nome) : '') + '</option>';
+    }).join('') + '</select>';
+}
+function wzProximo() {
+  var d = S.wz.d, err = '';
+  if (S.wz.passo === 1) {
+    if (!d.titulo.trim()) err = 'Escreva o título do objetivo.';
+    else if (d.nivel !== 'empresa' && !d.time_id) err = 'Escolha o time.';
+    else if (!d.responsavel_email) err = 'Escolha o responsável.';
+  }
+  if (err) { $('wzErr').innerHTML = '<div class="err-box">' + esc(err) + '</div>'; return; }
+  S.wz.passo++;
+  renderWizard();
+}
+function salvarWizard() {
+  var w = S.wz, d = Object.assign({}, w.d, { id: w.id, ciclo_id: S.d.ciclo.id });
+  var o = w.id ? IX.obj[w.id] : null;
+  var mudouTexto = w.original && (w.original.titulo !== d.titulo || w.original.descricao !== d.descricao);
+  var perguntar = o && o.copias > 1 && mudouTexto ?
+    confirmar({ titulo: 'Objetivo replicado', texto: 'Este objetivo existe em ' + o.copias + ' unidades. Onde aplicar a mudança de título/descrição? (Valores e metas nunca mudam nas outras.)',
+      opcoes: [{ v: 'uma', tx: 'Só nesta unidade' }, { v: 'todas', tx: 'Em todas as cópias', principal: true }] }) : Promise.resolve('uma');
+  perguntar.then(function (r) {
+    if (!r) return;
+    gravar('salvarObjetivo', d, { propagar: r === 'todas' }).then(function (res) {
+      fecharModal();
+      if (!w.id) {
+        toast('Objetivo criado. Agora acrescente os KRs.');
+        if (d.nivel !== 'empresa') S.timeSel = d.time_id; else S.timeSel = 'empresa';
+        S.filtroKR = 'todos';
+        irPara('unidades');
+        abrirFormKR(null, res.extra.objetivoId);
+      } else toast('Objetivo salvo.');
+    }, nada);
+  });
+}
+function duplicarObjetivo(id) {
+  confirmar({ titulo: 'Duplicar objetivo', texto: 'Cria uma cópia com os mesmos KRs (sem check-ins).', ok: 'Duplicar' }).then(function (r) {
+    if (r) gravar('duplicarObjetivo', id).then(function () { toast('Cópia criada.'); }, nada);
+  });
+}
+function travarObjetivo(id, travar) {
+  gravar('travarObjetivo', id, travar).then(function () { toast(travar ? 'Objetivo travado: só admin edita; check-in continua.' : 'Objetivo destravado.'); }, nada);
+}
+function apagarObjetivo(id) {
+  var o = IX.obj[id];
+  confirmar({ titulo: 'Apagar objetivo?', texto: '"' + o.titulo + '" e seus KRs. Se já houver check-ins, o objetivo é arquivado (o histórico continua na planilha).', ok: 'Apagar', perigo: true })
+    .then(function (r) { if (r) gravar('apagarObjetivo', id).then(nada, nada); });
+}
+
+/* ═════════════════════════ FORMULÁRIO DE KR ═════════════════════════ */
+function abrirFormKR(id, objetivoId) {
+  if (!cicloAberto()) { toast('Ciclo encerrado: somente leitura.', true); return; }
+  var k = id ? IX.kr[id] : null;
+  var o = IX.obj[k ? k.objetivo_id : objetivoId];
+  if (!o) return;
+  S.fk = {
+    id: id || null, objetivo_id: o.id, buscaC: '',
+    original: k ? { titulo: k.titulo, descricao: k.descricao } : null,
+    d: k ? {
+      titulo: k.titulo, descricao: k.descricao, finalidade: k.finalidade, tipo_manter: k.tipo_manter,
+      valor_inicial: numInput(k.valor_inicial), meta: numInput(k.meta), meta_max: numInput(k.meta_max),
+      unidade_medida: k.unidade_medida, responsavel_email: k.responsavel_email, fonte_dado: k.fonte_dado,
+      contribuintes: (IX.contrib[k.id] || []).slice()
+    } : { titulo: '', descricao: '', finalidade: 'aumentar', tipo_manter: '', valor_inicial: '', meta: '', meta_max: '',
+      unidade_medida: '%', responsavel_email: o.responsavel_email, fonte_dado: 'Manual', contribuintes: [] }
+  };
+  renderFormKR();
+}
+function renderFormKR() {
+  var f = S.fk, d = f.d, o = IX.obj[f.objetivo_id];
+  var faixa = d.finalidade === 'manter' && d.tipo_manter === 'faixa';
+  var numeros = d.finalidade === 'entregavel' ? '<div class="hint">Entregável: o check-in marca concluído (100%) ou não (0%).</div>' :
+    '<div class="row3">' +
+      (faixa ? '' : '<div><label class="lbl">Valor inicial' + (d.finalidade === 'manter' ? ' <small>(opcional)</small>' : '') + '</label><input class="inp" inputmode="decimal" value="' + esc(d.valor_inicial) + '" oninput="S.fk.d.valor_inicial=this.value;errosFK()"></div>') +
+      '<div><label class="lbl">' + (faixa ? 'Mínimo da faixa' : 'Meta') + '</label><input class="inp" inputmode="decimal" value="' + esc(d.meta) + '" oninput="S.fk.d.meta=this.value;errosFK()"></div>' +
+      (faixa ? '<div><label class="lbl">Máximo da faixa</label><input class="inp" inputmode="decimal" value="' + esc(d.meta_max) + '" oninput="S.fk.d.meta_max=this.value;errosFK()"></div>' : '') +
+      '<div><label class="lbl">Unidade</label><input class="inp" list="dlUnidades" value="' + esc(d.unidade_medida) + '" oninput="S.fk.d.unidade_medida=this.value"></div>' +
+    '</div>';
+  abrirModal(
+    '<div class="modal-title">' + (f.id ? 'Editar KR' : 'Novo KR') + '</div><div class="modal-sub">🎯 ' + esc(o.titulo) + (o.time_id ? ' · ' + esc(nomeTime(o.time_id)) : '') + '</div>' +
+    '<div class="field"><label class="lbl">Título do KR</label><input class="inp" id="fkTitulo" maxlength="300" value="' + esc(d.titulo) + '" oninput="S.fk.d.titulo=this.value;errosFK()" placeholder="Ex.: Retenção de alunos"></div>' +
+    '<div class="field"><label class="lbl">Finalidade</label><div class="opts">' +
+      Object.keys(FIN).map(function (k) { return optHtml('fkFin', k, FIN[k].ic, FIN[k].tx, FIN[k].sub, d.finalidade === k); }).join('') + '</div></div>' +
+    (d.finalidade === 'manter' ? '<div class="field"><label class="lbl">Tipo de manutenção</label><div class="opts c3">' +
+      optHtml('fkMan', 'acima', '⬆️', 'Acima de', '', d.tipo_manter === 'acima') + optHtml('fkMan', 'abaixo', '⬇️', 'Abaixo de', '', d.tipo_manter === 'abaixo') +
+      optHtml('fkMan', 'faixa', '↔️', 'Na faixa', '', d.tipo_manter === 'faixa') + '</div></div>' : '') +
+    '<div class="field">' + numeros + '</div>' +
+    '<div class="field row2"><div><label class="lbl">Responsável</label>' + selectPessoa('S.fk.d.responsavel_email=this.value', d.responsavel_email) + '</div>' +
+      '<div><label class="lbl">Fonte do dado</label><input class="inp" list="dlFontes" value="' + esc(d.fonte_dado) + '" oninput="S.fk.d.fonte_dado=this.value"></div></div>' +
+    '<div class="field"><label class="lbl">Contribuintes <small>(também podem fazer check-in)</small></label>' +
+      '<input class="inp" placeholder="🔎 Buscar pessoa ou time" style="margin-bottom:6px" oninput="S.fk.buscaC=this.value;renderContribs()">' +
+      '<div class="multi-lista" id="fkContribs"></div></div>' +
+    '<div class="field"><label class="lbl">Descrição <small>(opcional)</small></label><textarea class="inp" oninput="S.fk.d.descricao=this.value">' + esc(d.descricao) + '</textarea></div>' +
+    '<datalist id="dlUnidades">' + UNIDADES_SUG.map(function (u) { return '<option value="' + esc(u) + '">'; }).join('') + '</datalist>' +
+    '<datalist id="dlFontes">' + FONTES_SUG.map(function (u) { return '<option value="' + esc(u) + '">'; }).join('') + '</datalist>' +
+    '<div id="fkErr"></div>' +
+    '<div class="modal-actions"><button type="button" class="btn-ghost" onclick="fecharModal()">Cancelar</button>' +
+      '<button type="button" class="save-btn" id="fkSalvar" onclick="salvarFormKR()">' + (f.id ? 'Salvar KR' : 'Criar KR') + '</button></div>', 'largo');
+  renderContribs();
+  errosFK(true);
+  var t = $('fkTitulo'); if (t && !t.value) t.focus();
+}
+function renderContribs() {
+  var f = S.fk, b = (f.buscaC || '').trim().toLowerCase(), sel = f.d.contribuintes;
+  var ok = function (s) { return !b || s.toLowerCase().indexOf(b) >= 0; };
+  var times = S.d.times.filter(function (t) { return t.ativo && ok(t.nome); });
+  var pessoas = S.d.colaboradores.filter(function (c) { return c.ativo && (ok(c.nome) || ok(c.email)); });
+  var linha = function (ref, rot) {
+    var r = String(ref).toLowerCase();
+    return '<label class="check-line"><input type="checkbox"' + (sel.indexOf(r) >= 0 ? ' checked' : '') + ' onchange="toggleContrib(' + jsq(r) + ',this.checked)"> ' + esc(rot) + '</label>';
+  };
+  // marcados primeiro, para não "sumirem" quando a lista é longa
+  var marcados = sel.map(function (r) {
+    var t = S.d.times.filter(function (x) { return x.id.toLowerCase() === r; })[0];
+    return linha(r, t ? '👥 ' + t.nome : '🙋 ' + nomeDe(r));
+  }).join('');
+  $('fkContribs').innerHTML = (marcados ? '<div class="grp">Selecionados</div>' + marcados : '') +
+    '<div class="grp">Times</div>' + (times.filter(function (t) { return sel.indexOf(t.id.toLowerCase()) < 0; }).slice(0, 60).map(function (t) { return linha(t.id, '👥 ' + t.nome); }).join('') || '<div class="hint">—</div>') +
+    '<div class="grp">Pessoas</div>' + (pessoas.filter(function (c) { return sel.indexOf(c.email) < 0; }).slice(0, 80).map(function (c) { return linha(c.email, '🙋 ' + c.nome); }).join('') || '<div class="hint">—</div>');
+}
+function toggleContrib(ref, on) {
+  var l = S.fk.d.contribuintes, i = l.indexOf(ref);
+  if (on && i < 0) l.push(ref);
+  if (!on && i >= 0) l.splice(i, 1);
+  renderContribs();
+}
+// Mesmas regras do servidor (Progresso.gs errosKR_): mostra o erro antes de gravar
+function errosKRFront(k) {
+  var e = [];
+  var ini = parseNum(k.valor_inicial), meta = parseNum(k.meta), max = parseNum(k.meta_max);
+  if (!String(k.titulo || '').trim()) e.push('Escreva o título do KR.');
+  if (k.finalidade === 'aumentar' || k.finalidade === 'reduzir') {
+    if (ini === null) e.push('Preencha o valor inicial.');
+    if (meta === null) e.push('Preencha a meta.');
+    if (ini !== null && meta !== null) {
+      if (meta === ini) e.push('A meta não pode ser igual ao valor inicial.');
+      else if (k.finalidade === 'aumentar' && meta < ini) e.push('Para "aumentar", a meta precisa ser maior que o valor inicial.');
+      else if (k.finalidade === 'reduzir' && meta > ini) e.push('Para "reduzir", a meta precisa ser menor que o valor inicial.');
+    }
+  }
+  if (k.finalidade === 'manter') {
+    if (meta === null) e.push(k.tipo_manter === 'faixa' ? 'Preencha o mínimo da faixa.' : 'Preencha a meta.');
+    if (k.tipo_manter === 'faixa' && (max === null || (meta !== null && max <= meta))) e.push('O máximo da faixa precisa ser maior que o mínimo.');
+    if (k.tipo_manter === 'acima' && meta === 0) e.push('Meta 0 para "manter acima" sempre dá 100%.');
+  }
+  return e;
+}
+function errosFK(silencioso) {
+  var e = errosKRFront(S.fk.d);
+  if (!silencioso || S.fk.tentou) $('fkErr').innerHTML = e.length && S.fk.tentou ? '<div class="err-box">' + e.map(esc).join('\n') + '</div>' : '';
+  return e;
+}
+function salvarFormKR() {
+  var f = S.fk;
+  f.tentou = true;
+  if (errosFK().length) return;
+  var d = f.d;
+  var payload = {
+    id: f.id, objetivo_id: f.objetivo_id, titulo: d.titulo, descricao: d.descricao, finalidade: d.finalidade,
+    tipo_manter: d.finalidade === 'manter' ? d.tipo_manter : '',
+    valor_inicial: parseNum(d.valor_inicial), meta: parseNum(d.meta), meta_max: parseNum(d.meta_max),
+    unidade_medida: d.unidade_medida, responsavel_email: d.responsavel_email, fonte_dado: d.fonte_dado,
+    contribuintes: d.contribuintes
+  };
+  var k = f.id ? IX.kr[f.id] : null;
+  var o = IX.obj[f.objetivo_id];
+  var mudouTexto = f.original && (f.original.titulo !== d.titulo || f.original.descricao !== d.descricao);
+  var perguntar = k && k.replicacao_id && o.copias > 1 && mudouTexto ?
+    confirmar({ titulo: 'KR replicado', texto: 'Este KR existe em ' + o.copias + ' unidades. Onde aplicar a mudança de título/descrição? (Valores e metas nunca mudam nas outras.)',
+      opcoes: [{ v: 'uma', tx: 'Só nesta unidade' }, { v: 'todas', tx: 'Em todas as cópias', principal: true }] }) : Promise.resolve('uma');
+  perguntar.then(function (r) {
+    if (!r) return;
+    gravar('salvarKR', payload, { propagar: r === 'todas' }).then(function (res) {
+      fecharModal();
+      if (!(res.extra && res.extra.msg)) toast(f.id ? 'KR salvo.' : 'KR criado.');
+      if (S.drawerKr === f.id) carregarDetalhe(f.id);
+    }, nada);
+  });
+}
+function apagarKR(id) {
+  var k = IX.kr[id];
+  confirmar({ titulo: 'Apagar KR?', texto: '"' + k.titulo + '" e todos os check-ins dele. Não dá para desfazer.', ok: 'Apagar', perigo: true }).then(function (r) {
+    if (r) gravar('apagarKR', id).then(function () { fecharDrawer(); }, nada);
+  });
+}
+
+/* ═════════════════ REPLICAÇÃO EM LOTE PARA UNIDADES ═════════════════ */
+function abrirReplicar(pre) {
+  if (!ehGestor()) return;
+  if (!cicloAberto()) { toast('Ciclo encerrado: somente leitura.', true); return; }
+  pre = pre || {};
+  S.rp = { passo: 1, origem: pre.objetivo ? 'objetivo' : (S.d.modelos.length ? 'modelo' : 'zero'), modelo: pre.modelo || (S.d.modelos[0] || {}).conjunto || '',
+    objOrigem: pre.objetivo || '', acrescentar: true, obj: { titulo: '', descricao: '', tipo: 'resultado' }, krs: [],
+    sel: {}, busca: '', regional: '', areas: false, vals: {}, carregado: '' };
+  carregarOrigem();
+  renderReplicar();
+}
+// Copia a estrutura (objetivo + KRs) da origem escolhida
+function carregarOrigem() {
+  var r = S.rp, chave = r.origem + '|' + (r.origem === 'modelo' ? r.modelo : r.origem === 'objetivo' ? r.objOrigem : '');
+  if (r.carregado === chave) return;
+  r.carregado = chave;
+  if (r.origem === 'modelo') {
+    var m = S.d.modelos.filter(function (x) { return x.conjunto === r.modelo; })[0];
+    r.obj = { titulo: m ? m.titulo_objetivo : '', descricao: '', tipo: 'resultado' };
+    r.krs = m ? m.krs.map(function (k, i) {
+      return { titulo: k.titulo, descricao: k.descricao, finalidade: k.finalidade, tipo_manter: k.tipo_manter, unidade_medida: k.unidade_medida,
+        fonte_dado: 'Manual', modelo_id: k.id, ordem: i + 1, regra_meta: k.regra_meta };
+    }) : [];
+  } else if (r.origem === 'objetivo') {
+    var o = IX.obj[r.objOrigem];
+    r.obj = { titulo: o ? o.titulo : '', descricao: o ? o.descricao : '', tipo: o ? o.tipo : 'resultado' };
+    r.krs = o ? (IX.krsPorObj[o.id] || []).map(function (k) {
+      return { titulo: k.titulo, descricao: k.descricao, finalidade: k.finalidade, tipo_manter: k.tipo_manter, unidade_medida: k.unidade_medida,
+        fonte_dado: k.fonte_dado, modelo_id: k.modelo_id, ordem: k.ordem, regra_meta: '' };
+    }) : [];
+  } else {
+    r.obj = { titulo: '', descricao: '', tipo: 'resultado' };
+    r.krs = [{ titulo: '', descricao: '', finalidade: 'aumentar', tipo_manter: '', unidade_medida: '%', fonte_dado: 'Manual', modelo_id: '', ordem: 1, regra_meta: '' }];
+  }
+  r.vals = {};
+  r.sel = {};
+}
+function loteExistente() {
+  var r = S.rp;
+  if (r.origem !== 'objetivo' || !r.acrescentar) return '';
+  var o = IX.obj[r.objOrigem];
+  return o && o.replicacao_id ? o.replicacao_id : '';
+}
+// Unidade que já tem o objetivo neste ciclo (mesmo lote, mesmo modelo ou mesmo título)
+function jaTem(timeId) {
+  var r = S.rp, rep = loteExistente(), tit = (r.obj.titulo || '').trim().toLowerCase();
+  return S.d.objetivos.some(function (o) {
+    if (o.time_id !== timeId) return false;
+    if (rep && o.replicacao_id === rep) return true;
+    if (r.origem === 'objetivo' && o.id === r.objOrigem) return true;
+    if (r.origem === 'modelo' && o.modelo_id && o.modelo_id === r.modelo) return true;
+    return tit && o.titulo.trim().toLowerCase() === tit;
+  });
+}
+function unidadesReplicaveis() {
+  var u = S.d.usuario;
+  return S.d.times.filter(function (t) {
+    return t.ativo && (S.rp.areas || t.tipo === 'unidade') && (ehAdmin() || u.timesGestor.indexOf(t.id) >= 0);
+  });
+}
+
+function renderReplicar() {
+  var r = S.rp;
+  var passos = ['Origem', 'Unidades', 'Valores', 'Revisar e criar'];
+  var steps = '<div class="steps">' + passos.map(function (p, i) {
+    var n = i + 1;
+    return '<button type="button" class="step' + (n === r.passo ? ' on' : (n < r.passo ? ' done' : '')) + '"' + (n < r.passo ? ' onclick="rpIr(' + n + ')"' : '') +
+      '><span class="n">' + (n < r.passo ? '✓' : n) + '</span>' + p + '</button>';
+  }).join('') + '</div>';
+  var corpo = r.passo === 1 ? rpPasso1() : r.passo === 2 ? rpPasso2() : r.passo === 3 ? rpPasso3() : rpPasso4();
+  var erros4 = r.passo === 4 ? validarLote().erros : [];
+  abrirModal(
+    '<div class="modal-title">🧬 Replicar para unidades</div><div class="modal-sub">Mesmo objetivo e mesmos KRs em várias unidades de uma vez — só os valores mudam. ' + esc(S.d.ciclo.nome) + '</div>' +
+    steps + corpo + '<div id="rpErr"></div>' +
+    '<div class="modal-actions">' + (r.passo > 1 ? '<button type="button" class="btn-ghost" style="margin-right:auto" onclick="rpIr(' + (r.passo - 1) + ')">← Voltar</button>' : '') +
+      '<button type="button" class="btn-ghost" onclick="fecharModal()">Cancelar</button>' +
+      (r.passo < 4 ? '<button type="button" class="save-btn" onclick="rpProximo()">Próximo →</button>' :
+        '<button type="button" class="save-btn" onclick="criarLote()"' + (erros4.length ? ' disabled title="Corrija as linhas em vermelho"' : '') + '>Criar tudo</button>') +
+    '</div>', 'xl');
+  if (r.passo === 3) ligarColar();
+}
+function rpIr(n) { S.rp.passo = n; renderReplicar(); }
+
+function rpPasso1() {
+  var r = S.rp;
+  var objsTime = S.d.objetivos.filter(function (o) { return o.nivel === 'time'; });
+  var origem = '<div class="field"><label class="lbl">De onde vem a estrutura?</label><div class="opts c3">' +
+    optHtml('rpOrigem', 'modelo', '📋', 'Modelo salvo', S.d.modelos.length + ' modelo(s)', r.origem === 'modelo') +
+    optHtml('rpOrigem', 'objetivo', '📄', 'Copiar um objetivo', 'que já existe no ciclo', r.origem === 'objetivo') +
+    optHtml('rpOrigem', 'zero', '✍️', 'Do zero', 'escrever aqui', r.origem === 'zero') + '</div></div>';
+  var escolha = '';
+  if (r.origem === 'modelo') {
+    escolha = '<div class="field"><label class="lbl">Modelo</label><select class="inp" onchange="S.rp.modelo=this.value;carregarOrigem();renderReplicar()">' +
+      (S.d.modelos.length ? S.d.modelos.map(function (m) { return '<option' + (m.conjunto === r.modelo ? ' selected' : '') + '>' + esc(m.conjunto) + '</option>'; }).join('') : '<option value="">Nenhum modelo — crie em Admin › Modelos</option>') + '</select></div>';
+  } else if (r.origem === 'objetivo') {
+    var o = IX.obj[r.objOrigem];
+    escolha = '<div class="field"><label class="lbl">Objetivo de origem</label><select class="inp" onchange="S.rp.objOrigem=this.value;carregarOrigem();renderReplicar()"><option value="">— Escolha —</option>' +
+      objsTime.map(function (x) { return '<option value="' + esc(x.id) + '"' + (x.id === r.objOrigem ? ' selected' : '') + '>' + esc(nomeTime(x.time_id) + ' · ' + x.titulo) + '</option>'; }).join('') + '</select></div>' +
+      (o && o.replicacao_id ? '<div class="field"><label class="check-line"><input type="checkbox"' + (r.acrescentar ? ' checked' : '') + ' onchange="S.rp.acrescentar=this.checked;renderReplicar()"> Acrescentar ao lote existente (' + o.copias + ' unidades)</label>' +
+        '<div class="hint">Use para uma unidade nova: o KR fica alinhado com as outras no ranking. A estrutura não muda.</div></div>' : '');
+  }
+  var travado = !!loteExistente();
+  var estrutura = '<div class="sec-t">Estrutura igual para todas as unidades</div>' +
+    '<div class="row2"><div><label class="lbl">Título do objetivo</label><input class="inp" value="' + esc(r.obj.titulo) + '"' + (travado ? ' disabled' : '') + ' oninput="S.rp.obj.titulo=this.value"></div>' +
+    '<div><label class="lbl">Descrição <small>(opcional)</small></label><input class="inp" value="' + esc(r.obj.descricao) + '"' + (travado ? ' disabled' : '') + ' oninput="S.rp.obj.descricao=this.value"></div></div>' +
+    '<div class="field rep-krs"><label class="lbl">KRs</label>' + r.krs.map(function (k, i) {
+      var dis = travado ? ' disabled' : '';
+      return '<div class="rep-kr"><input class="inp" placeholder="Título do KR ' + (i + 1) + '" value="' + esc(k.titulo) + '"' + dis + ' oninput="S.rp.krs[' + i + '].titulo=this.value">' +
+        '<select class="inp"' + dis + ' onchange="rpFin(' + i + ',this.value)">' + Object.keys(FIN).map(function (f) { return '<option value="' + f + '"' + (k.finalidade === f ? ' selected' : '') + '>' + FIN[f].ic + ' ' + FIN[f].tx + '</option>'; }).join('') + '</select>' +
+        (k.finalidade === 'manter' ? '<select class="inp"' + dis + ' onchange="S.rp.krs[' + i + '].tipo_manter=this.value">' + Object.keys(MANTER).map(function (m) { return '<option value="' + m + '"' + (k.tipo_manter === m ? ' selected' : '') + '>' + MANTER[m] + '</option>'; }).join('') + '</select>' : '<span></span>') +
+        '<input class="inp" list="dlUnidades" placeholder="Unidade" value="' + esc(k.unidade_medida) + '"' + dis + ' oninput="S.rp.krs[' + i + '].unidade_medida=this.value">' +
+        (travado ? '<span></span>' : '<button type="button" class="del" title="Tirar este KR" onclick="S.rp.krs.splice(' + i + ',1);S.rp.vals={};renderReplicar()">✕</button>') + '</div>';
+    }).join('') +
+    (travado ? '' : '<button type="button" class="btn-link" onclick="rpAddKR()">＋ Acrescentar KR</button>') + '</div>' +
+    '<datalist id="dlUnidades">' + UNIDADES_SUG.map(function (u) { return '<option value="' + esc(u) + '">'; }).join('') + '</datalist>';
+  return origem + escolha + estrutura;
+}
+function rpFin(i, v) { var k = S.rp.krs[i]; k.finalidade = v; k.tipo_manter = v === 'manter' ? (k.tipo_manter || 'acima') : ''; S.rp.vals = {}; renderReplicar(); }
+function rpAddKR() {
+  S.rp.krs.push({ titulo: '', descricao: '', finalidade: 'aumentar', tipo_manter: '', unidade_medida: '%', fonte_dado: 'Manual', modelo_id: '', ordem: S.rp.krs.length + 1, regra_meta: '' });
+  renderReplicar();
+}
+
+function rpPasso2() {
+  var r = S.rp, b = r.busca.trim().toLowerCase();
+  var todas = unidadesReplicaveis();
+  var regionais = [];
+  todas.forEach(function (t) { if (t.regional && regionais.indexOf(t.regional) < 0) regionais.push(t.regional); });
+  var lista = todas.filter(function (t) { return (!b || t.nome.toLowerCase().indexOf(b) >= 0) && (!r.regional || t.regional === r.regional); });
+  var qtd = Object.keys(r.sel).filter(function (k) { return r.sel[k]; }).length;
+  return '<div class="row3" style="margin-top:14px"><input class="inp" placeholder="🔎 Buscar unidade" value="' + esc(r.busca) + '" oninput="S.rp.busca=this.value;rpAtualizaLista()">' +
+      '<select class="inp" onchange="S.rp.regional=this.value;renderReplicar()"><option value="">Todas as regionais</option>' + regionais.sort().map(function (x) { return '<option' + (x === r.regional ? ' selected' : '') + '>' + esc(x) + '</option>'; }).join('') + '</select>' +
+      '<label class="check-line"><input type="checkbox"' + (r.areas ? ' checked' : '') + ' onchange="S.rp.areas=this.checked;renderReplicar()"> Incluir áreas</label></div>' +
+    '<div style="display:flex;gap:10px;align-items:center;margin:12px 0"><button type="button" class="btn-sm ghost" onclick="rpMarcar(true)">Selecionar todas</button>' +
+      '<button type="button" class="btn-sm ghost" onclick="rpMarcar(false)">Limpar</button><span class="chip info" id="rpQtd">' + qtd + ' marcada(s)</span></div>' +
+    '<div class="rep-unid" id="rpLista">' + lista.map(function (t) {
+      var tem = jaTem(t.id);
+      return '<label class="' + (tem ? 'tem' : '') + '"><input type="checkbox"' + (r.sel[t.id] ? ' checked' : '') + ' onchange="S.rp.sel[' + jsq(t.id) + ']=this.checked;rpContar()">' +
+        '<span>' + esc(t.nome) + ' <span class="rg">' + esc(t.regional || '') + (t.lider_email ? ' · líder ' + esc(nomeDe(t.lider_email)) : ' · sem líder') + '</span></span>' +
+        (tem ? '<span class="chip desat" title="Já existe um objetivo igual neste ciclo">já tem este objetivo</span>' : '<span></span>') + '</label>';
+    }).join('') + (lista.length ? '' : '<div class="vazio">Nenhuma unidade.</div>') + '</div>';
+}
+function rpAtualizaLista() { var pos = $('rpLista').scrollTop; renderReplicar(); var el = document.querySelector('#modalCard input.inp'); if (el) { el.focus(); el.setSelectionRange(el.value.length, el.value.length); } $('rpLista').scrollTop = pos; }
+function rpMarcar(v) {
+  var r = S.rp, b = r.busca.trim().toLowerCase();
+  unidadesReplicaveis().forEach(function (t) {
+    if ((!b || t.nome.toLowerCase().indexOf(b) >= 0) && (!r.regional || t.regional === r.regional)) r.sel[t.id] = v && !jaTem(t.id);
+  });
+  renderReplicar();
+}
+function rpContar() { $('rpQtd').textContent = rpSelecionadas().length + ' marcada(s)'; }
+function rpSelecionadas() {
+  var r = S.rp;
+  return unidadesReplicaveis().filter(function (t) { return r.sel[t.id]; });
+}
+
+// Colunas de valores de um KR na grade: [campo, rótulo]
+function colunasKR(k) {
+  if (k.finalidade === 'entregavel') return [];
+  if (k.finalidade === 'manter' && k.tipo_manter === 'faixa') return [['meta', 'Mín'], ['meta_max', 'Máx']];
+  return [['valor_inicial', 'Inicial'], ['meta', 'Meta']];
+}
+function valsDe(timeId) {
+  var r = S.rp;
+  if (!r.vals[timeId]) {
+    var t = IX.times[timeId];
+    r.vals[timeId] = { resp: t && t.lider_email ? t.lider_email : '', v: r.krs.map(function () { return { valor_inicial: '', meta: '', meta_max: '' }; }) };
+  }
+  return r.vals[timeId];
+}
+function rpPasso3() {
+  var r = S.rp, sel = rpSelecionadas();
+  var h1 = '<tr><th rowspan="2" style="text-align:left">Unidade</th><th rowspan="2">Responsável</th>' + r.krs.map(function (k) {
+    var cols = colunasKR(k);
+    return '<th colspan="' + Math.max(1, cols.length) + '" title="' + esc(k.titulo) + '">' + esc(k.titulo.length > 34 ? k.titulo.slice(0, 32) + '…' : k.titulo) +
+      (k.unidade_medida ? ' (' + esc(k.unidade_medida) + ')' : '') +
+      (k.regra_meta ? '<div class="todas"><button type="button" onclick="aplicarRegra(' + r.krs.indexOf(k) + ')" title="Calcula a meta a partir do valor inicial">Regra: meta = inicial ' + esc(k.regra_meta) + '</button></div>' : '') + '</th>';
+  }).join('') + '</tr>';
+  var h2 = '<tr>' + r.krs.map(function (k, i) {
+    var cols = colunasKR(k);
+    if (!cols.length) return '<th>—</th>';
+    return cols.map(function (c) {
+      return '<th>' + c[1] + '<div class="todas"><input id="todas-' + i + '-' + c[0] + '" placeholder="todas"><button type="button" onclick="aplicarTodas(' + i + ',\'' + c[0] + '\')">aplicar</button></div></th>';
+    }).join('');
+  }).join('') + '</tr>';
+  var corpo = sel.map(function (t) {
+    var v = valsDe(t.id);
+    return '<tr data-t="' + esc(t.id) + '"><td class="nm">' + esc(t.nome) + '</td><td>' + selectPessoa('S.rp.vals[' + esc(JSON.stringify(t.id)) + '].resp=this.value', v.resp, '— escolha —').replace('class="inp"', 'class="inp"') + '</td>' +
+      r.krs.map(function (k, i) {
+        var cols = colunasKR(k);
+        if (!cols.length) return '<td>—</td>';
+        return cols.map(function (c) {
+          return '<td><input type="text" inputmode="decimal" class="cel" data-t="' + esc(t.id) + '" data-k="' + i + '" data-c="' + c[0] + '" value="' + esc(v.v[i][c[0]]) + '" oninput="celInput(this)"></td>';
+        }).join('');
+      }).join('') + '</tr>';
+  }).join('');
+  return '<div class="hint" style="margin:12px 0">Digite, ou <b>cole uma coluna copiada do Google Sheets</b> no primeiro campo: preenche as linhas de baixo (e colunas ao lado, se colar várias). ' +
+      'Números como <b>92%</b>, <b>92,5</b> ou <b>1.234</b> são entendidos. O responsável já vem com o líder da unidade.</div>' +
+    '<div class="rep-grid-wrap" id="rpGrid"><table class="hist-table rep-grid entry-table"><thead>' + h1 + h2 + '</thead><tbody>' + corpo + '</tbody></table></div>';
+}
+function celInput(el) {
+  var v = valsDe(el.getAttribute('data-t'));
+  v.v[+el.getAttribute('data-k')][el.getAttribute('data-c')] = el.value;
+}
+function aplicarTodas(i, campo) {
+  var val = $('todas-' + i + '-' + campo).value;
+  if (val === '') return;
+  rpSelecionadas().forEach(function (t) { valsDe(t.id).v[i][campo] = val; });
+  renderReplicar();
+}
+// Regra do modelo: +5 (soma), +5% / -10% (sobre o inicial), =95 (fixa)
+function aplicarRegra(i) {
+  var regra = String(S.rp.krs[i].regra_meta || '').replace(/\s/g, '');
+  var m = /^([+-])(\d+(?:[.,]\d+)?)(%?)$/.exec(regra), fixo = /^=(-?\d+(?:[.,]\d+)?)$/.exec(regra);
+  var n = 0;
+  rpSelecionadas().forEach(function (t) {
+    var v = valsDe(t.id).v[i], ini = parseNum(v.valor_inicial), meta = null;
+    if (fixo) meta = parseNum(fixo[1]);
+    else if (m && ini !== null) {
+      var x = parseNum(m[2]), sinal = m[1] === '-' ? -1 : 1;
+      meta = m[3] ? ini * (1 + sinal * x / 100) : ini + sinal * x;
+    }
+    if (meta !== null) { v.meta = numInput(Math.round(meta * 100) / 100); n++; }
+  });
+  renderReplicar();
+  toast(n ? 'Meta calculada em ' + n + ' unidade(s).' : 'Preencha o valor inicial primeiro.', !n);
+}
+// Colar do Sheets: quebra por linha e tab, a partir da célula onde colou
+function ligarColar() {
+  var g = $('rpGrid');
+  if (!g) return;
+  g.addEventListener('paste', function (e) {
+    var alvo = e.target;
+    if (!alvo.classList || !alvo.classList.contains('cel')) return;
+    var txt = (e.clipboardData || window.clipboardData).getData('text');
+    if (!txt || (txt.indexOf('\n') < 0 && txt.indexOf('\t') < 0)) return;
+    e.preventDefault();
+    var linhas = txt.replace(/\r/g, '').replace(/\n$/, '').split('\n').map(function (l) { return l.split('\t'); });
+    var trs = Array.prototype.slice.call(g.querySelectorAll('tbody tr'));
+    var tr = alvo.closest('tr'), r0 = trs.indexOf(tr);
+    var c0 = Array.prototype.indexOf.call(tr.querySelectorAll('.cel'), alvo);
+    linhas.forEach(function (cols, dr) {
+      var linha = trs[r0 + dr];
+      if (!linha) return;
+      var cels = linha.querySelectorAll('.cel');
+      cols.forEach(function (val, dc) {
+        var el = cels[c0 + dc];
+        if (el) { el.value = val.trim(); celInput(el); }
+      });
+    });
+    toast('Colado: ' + Math.min(linhas.length, trs.length - r0) + ' linha(s).');
+  });
+}
+function rpProximo() {
+  var r = S.rp, err = '';
+  if (r.passo === 1) {
+    if (r.origem === 'objetivo' && !r.objOrigem) err = 'Escolha o objetivo de origem.';
+    else if (!r.obj.titulo.trim()) err = 'Escreva o título do objetivo.';
+    else if (!r.krs.length || r.krs.some(function (k) { return !k.titulo.trim(); })) err = 'Todo KR precisa de título (ou tire o KR vazio).';
+  } else if (r.passo === 2) {
+    if (!rpSelecionadas().length) err = 'Marque pelo menos uma unidade.';
+  }
+  if (err) { $('rpErr').innerHTML = '<div class="err-box">' + esc(err) + '</div>'; return; }
+  r.passo++;
+  renderReplicar();
+}
+function validarLote() {
+  var r = S.rp, erros = [], porTime = {};
+  rpSelecionadas().forEach(function (t) {
+    var v = valsDe(t.id), lista = [];
+    if (!v.resp) lista.push('escolha o responsável');
+    if (jaTem(t.id)) lista.push('já tem este objetivo no ciclo');
+    r.krs.forEach(function (k, i) {
+      var x = Object.assign({}, k, v.v[i]);
+      if (k.finalidade === 'entregavel') return;
+      errosKRFront(x).forEach(function (e) { lista.push(k.titulo + ': ' + e.charAt(0).toLowerCase() + e.slice(1)); });
+      if (k.finalidade === 'aumentar' && parseNum(x.meta) === 0) lista.push(k.titulo + ': meta 0');
+    });
+    if (lista.length) { porTime[t.id] = lista; erros.push(t.nome); }
+  });
+  return { erros: erros, porTime: porTime };
+}
+function rpPasso4() {
+  var r = S.rp, sel = rpSelecionadas(), val = validarLote();
+  var rep = loteExistente();
+  return '<div class="resumo-lote"><span class="chip info">' + sel.length + ' unidade(s)</span><span class="chip info">' + sel.length + ' objetivo(s)</span>' +
+      '<span class="chip info">' + (sel.length * r.krs.length) + ' KRs</span>' + (rep ? '<span class="chip">acrescentando ao lote existente</span>' : '') +
+      (val.erros.length ? '<span class="chip vermelho">' + val.erros.length + ' com erro</span>' : '<span class="chip verde">tudo certo</span>') + '</div>' +
+    '<div class="revisao" style="margin-top:0"><dl><dt>Objetivo</dt><dd>' + esc(r.obj.titulo) + '</dd><dt>KRs</dt><dd>' +
+      r.krs.map(function (k) { return FIN[k.finalidade].ic + ' ' + esc(k.titulo) + (k.unidade_medida ? ' (' + esc(k.unidade_medida) + ')' : ''); }).join('<br>') + '</dd></dl></div>' +
+    '<div class="rep-grid-wrap" style="margin-top:14px"><table class="hist-table rep-grid"><thead><tr><th style="text-align:left">Unidade</th><th style="text-align:left">Responsável</th>' +
+      r.krs.map(function (k) { return '<th>' + esc(k.titulo.length > 30 ? k.titulo.slice(0, 28) + '…' : k.titulo) + '</th>'; }).join('') + '</tr></thead><tbody>' +
+      sel.map(function (t) {
+        var v = valsDe(t.id), errs = val.porTime[t.id];
+        return '<tr class="' + (errs ? 'err' : '') + '"><td class="nm">' + esc(t.nome) + (errs ? '<div class="hint" style="color:var(--danger-600);white-space:normal;font-weight:600">' + errs.map(esc).join('<br>') + '</div>' : '') + '</td>' +
+          '<td style="text-align:left">' + esc(v.resp ? nomeDe(v.resp) : '—') + '</td>' +
+          r.krs.map(function (k, i) {
+            var x = v.v[i];
+            if (k.finalidade === 'entregavel') return '<td>entregável</td>';
+            if (k.tipo_manter === 'faixa') return '<td>' + esc(x.meta || '?') + ' a ' + esc(x.meta_max || '?') + '</td>';
+            return '<td>' + esc(x.valor_inicial || '—') + ' → <b>' + esc(x.meta || '?') + '</b></td>';
+          }).join('') + '</tr>';
+      }).join('') + '</tbody></table></div>';
+}
+function criarLote() {
+  var r = S.rp, val = validarLote();
+  if (val.erros.length) { toast('Corrija as linhas em vermelho.', true); return; }
+  var payload = {
+    cicloId: S.d.ciclo.id, replicacaoId: loteExistente(), modelo_id: r.origem === 'modelo' ? r.modelo : '',
+    origem_objetivo_id: r.origem === 'objetivo' ? r.objOrigem : '',
+    objetivo: r.obj,
+    krs: r.krs.map(function (k, i) { return Object.assign({}, k, { ordem: k.ordem || i + 1 }); }),
+    linhas: rpSelecionadas().map(function (t) {
+      var v = valsDe(t.id);
+      return { time_id: t.id, responsavel_email: v.resp, valores: v.v.map(function (x) {
+        return { valor_inicial: parseNum(x.valor_inicial), meta: parseNum(x.meta), meta_max: parseNum(x.meta_max) };
+      }) };
+    })
+  };
+  gravar('replicarOKR', payload).then(function () { fecharModal(); }, nada);
+}
+
+/* ═══════════════════════════════ ADMIN ═══════════════════════════════ */
+function renderAdmin() {
+  var subs = [['ciclos', '🗓️ Ciclos'], ['times', '🏫 Times'], ['colab', '👥 Colaboradores'], ['modelos', '📋 Modelos de KR'], ['reps', '🧬 Replicações'], ['config', '🔧 Configurações']];
+  var html = '<div class="sub-nav">' + subs.map(function (s) {
+    return '<button type="button" class="tab-btn' + (S.adminSub === s[0] ? ' active' : '') + '" onclick="S.adminSub=\'' + s[0] + '\';S.admBusca=\'\';renderAdmin()">' + s[1] + '</button>';
+  }).join('') + '</div>';
+  var f = { ciclos: admCiclos, times: admTimes, colab: admColab, modelos: admModelos, reps: admReps, config: admConfig }[S.adminSub];
+  $('abaAdmin').innerHTML = html + f();
+}
+function cicloIdAtual() { return S.d.ciclo ? S.d.ciclo.id : null; }
+
+function admCiclos() {
+  var linhas = S.d.ciclos.map(function (c) {
+    var id = jsq(c.id);
+    return '<tr><td><b>' + esc(c.nome) + '</b>' + (c.atual ? ' <span class="chip verde">★ atual</span>' : '') + '</td><td class="c">' + fmtData(c.data_inicio) + '</td><td class="c">' + fmtData(c.data_fim) + '</td>' +
+      '<td class="c">' + ({ planejamento: 'Planejamento', ativo: 'Ativo', encerrado: 'Encerrado' })[c.status] + '</td><td class="c">' + (c.visivel ? 'Sim' : 'Não') + '</td>' +
+      '<td><div class="adm-acoes"><button type="button" class="btn-sm ghost" onclick="abrirFormCiclo(' + id + ')">Editar</button>' +
+      (!c.atual ? '<button type="button" class="btn-sm ghost" onclick="gravar(\'marcarCicloAtual\',' + id + ').then(nada,nada)">Marcar atual</button>' : '') +
+      (c.status !== 'encerrado' ? '<button type="button" class="btn-sm ghost" onclick="copiarParaCiclo(' + id + ')">Copiar OKRs de…</button>' +
+        '<button type="button" class="btn-sm ghost" onclick="encerrarCiclo(' + id + ')">Encerrar</button>' :
+        '<button type="button" class="btn-sm ghost" onclick="gravar(\'reabrirCiclo\',' + id + ').then(nada,nada)">Reabrir</button>') + '</div></td></tr>';
+  }).join('');
+  return '<div class="card"><div class="card-h"><div><div class="card-t">Ciclos</div><div class="card-sub">Só um ciclo é o atual. Ciclo encerrado fica somente leitura e o progresso é congelado na aba Historico_Progresso.</div></div>' +
+    '<button type="button" class="save-btn" onclick="abrirFormCiclo()">＋ Novo ciclo</button></div>' +
+    '<div class="hist-section"><table class="hist-table adm-table"><thead><tr><th>Nome</th><th class="c">Início</th><th class="c">Fim</th><th class="c">Status</th><th class="c">Visível</th><th></th></tr></thead><tbody>' +
+    (linhas || '<tr><td colspan="6" class="c">Nenhum ciclo ainda.</td></tr>') + '</tbody></table></div></div>';
+}
+function abrirFormCiclo(id) {
+  if (!ehAdmin()) return;
+  var c = id ? S.d.ciclos.filter(function (x) { return x.id === id; })[0] : { nome: '', data_inicio: '', data_fim: '', status: 'planejamento', visivel: true, atual: false };
+  abrirModal('<div class="modal-title">' + (id ? 'Editar ciclo' : 'Novo ciclo') + '</div>' +
+    '<div class="field"><label class="lbl">Nome</label><input class="inp" id="ccNome" value="' + esc(c.nome) + '" placeholder="OKRs Q1 - 2027"></div>' +
+    '<div class="field row2"><div><label class="lbl">Início</label><input class="inp" type="date" id="ccIni" value="' + esc(c.data_inicio) + '"></div>' +
+      '<div><label class="lbl">Fim</label><input class="inp" type="date" id="ccFim" value="' + esc(c.data_fim) + '"></div></div>' +
+    '<div class="field"><label class="lbl">Status</label><select class="inp" id="ccStatus">' + [['planejamento', 'Planejamento'], ['ativo', 'Ativo'], ['encerrado', 'Encerrado']].map(function (s) {
+      return '<option value="' + s[0] + '"' + (c.status === s[0] ? ' selected' : '') + '>' + s[1] + '</option>'; }).join('') + '</select></div>' +
+    '<div class="field"><label class="check-line"><input type="checkbox" id="ccVis"' + (c.visivel ? ' checked' : '') + '> Visível para todos</label></div>' +
+    '<div class="field"><label class="check-line"><input type="checkbox" id="ccAtual"' + (c.atual ? ' checked' : '') + '> Ciclo atual (abre por padrão)</label></div>' +
+    '<div class="modal-actions"><button type="button" class="btn-ghost" onclick="fecharModal()">Cancelar</button><button type="button" class="save-btn" onclick="salvarFormCiclo(' + (id ? jsq(id) : 'null') + ')">Salvar</button></div>');
+}
+function salvarFormCiclo(id) {
+  gravar('salvarCiclo', { id: id, nome: $('ccNome').value, data_inicio: $('ccIni').value, data_fim: $('ccFim').value,
+    status: $('ccStatus').value, visivel: $('ccVis').checked, atual: $('ccAtual').checked }).then(function () { fecharModal(); toast('Ciclo salvo.'); }, nada);
+}
+function encerrarCiclo(id) {
+  confirmar({ titulo: 'Encerrar ciclo?', texto: 'O ciclo fica somente leitura e o progresso de hoje é congelado na aba Historico_Progresso. Dá para reabrir depois.', ok: 'Encerrar', perigo: true })
+    .then(function (r) { if (r) gravar('encerrarCiclo', id).then(nada, nada); });
+}
+function copiarParaCiclo(destino) {
+  var outros = S.d.ciclos.filter(function (c) { return c.id !== destino; });
+  if (!outros.length) { toast('Não há outro ciclo para copiar.', true); return; }
+  abrirModal('<div class="modal-title">Copiar OKRs de outro ciclo</div><div class="modal-sub">Copia objetivos e KRs, sem check-ins, para começar o trimestre rápido.</div>' +
+    '<div class="field"><label class="lbl">Copiar de</label><select class="inp" id="dupOrigem">' + outros.map(function (c) { return '<option value="' + esc(c.id) + '">' + esc(c.nome) + '</option>'; }).join('') + '</select></div>' +
+    '<div class="modal-actions"><button type="button" class="btn-ghost" onclick="fecharModal()">Cancelar</button><button type="button" class="save-btn" onclick="gravar(\'duplicarCiclo\',$(\'dupOrigem\').value,' + jsq(destino) + ').then(fecharModal,nada)">Copiar</button></div>');
+}
+
+function admBuscaHtml(ph) {
+  return '<input class="inp" style="max-width:300px" placeholder="🔎 ' + esc(ph) + '" value="' + esc(S.admBusca) + '" oninput="S.admBusca=this.value;admFiltrar()">';
+}
+function admFiltrar() {
+  var b = S.admBusca.trim().toLowerCase();
+  document.querySelectorAll('#admTabela tbody tr').forEach(function (tr) { tr.style.display = !b || tr.textContent.toLowerCase().indexOf(b) >= 0 ? '' : 'none'; });
+}
+function admTimes() {
+  var linhas = S.d.times.map(function (t) {
+    var tp = IX.timeProg[t.id] || {};
+    return '<tr><td><b>' + esc(t.nome) + '</b></td><td class="c">' + (t.tipo === 'area' ? 'Área' : 'Unidade') + '</td><td>' + esc(t.regional) + '</td>' +
+      '<td>' + esc(t.lider_email ? nomeDe(t.lider_email) : '—') + '</td><td class="c">' + (t.ativo ? 'Sim' : 'Não') + '</td><td class="c">' + fmtPct(tp.p) + '</td>' +
+      '<td><div class="adm-acoes"><button type="button" class="btn-sm ghost" onclick="abrirFormTime(' + jsq(t.id) + ')">Editar</button></div></td></tr>';
+  }).join('');
+  return '<div class="card"><div class="card-h"><div><div class="card-t">Times (' + S.d.times.length + ')</div><div class="card-sub">Unidades e áreas. O líder vira gestor do time automaticamente.</div></div>' +
+    '<div class="adm-acoes">' + admBuscaHtml('Buscar time') + '<button type="button" class="export-csv-btn" onclick="abrirColar(\'times\')">📋 Colar lista</button><button type="button" class="save-btn" onclick="abrirFormTime()">＋ Novo time</button></div></div>' +
+    '<div class="hist-section"><table class="hist-table adm-table" id="admTabela"><thead><tr><th>Nome</th><th class="c">Tipo</th><th>Regional</th><th>Líder</th><th class="c">Ativo</th><th class="c">Progresso</th><th></th></tr></thead><tbody>' +
+    (linhas || '<tr><td colspan="7" class="c">Nenhum time. Use "Colar lista" para cadastrar as unidades de uma vez.</td></tr>') + '</tbody></table></div></div>';
+}
+function abrirFormTime(id) {
+  var t = id ? IX.times[id] : { nome: '', tipo: 'unidade', regional: '', lider_email: '', ativo: true };
+  S.tm = { tipo: t.tipo };
+  abrirModal('<div class="modal-title">' + (id ? 'Editar time' : 'Novo time') + '</div>' +
+    '<div class="field"><label class="lbl">Nome</label><input class="inp" id="tmNome" value="' + esc(t.nome) + '"></div>' +
+    '<div class="field"><label class="lbl">Tipo</label><div class="opts c2">' + optHtml('tmTipo', 'unidade', '🏫', 'Unidade', '', t.tipo === 'unidade') + optHtml('tmTipo', 'area', '🏢', 'Área', 'B2B, BI, BOD…', t.tipo === 'area') + '</div></div>' +
+    '<div class="field row2"><div><label class="lbl">Regional</label><input class="inp" id="tmReg" value="' + esc(t.regional) + '"></div>' +
+      '<div><label class="lbl">Líder</label><span id="tmLiderBox">' + selectPessoa('S.tm.lider=this.value', t.lider_email, '— sem líder —') + '</span></div></div>' +
+    '<div class="field"><label class="check-line"><input type="checkbox" id="tmAtivo"' + (t.ativo ? ' checked' : '') + '> Ativo</label></div>' +
+    '<div class="modal-actions"><button type="button" class="btn-ghost" onclick="fecharModal()">Cancelar</button><button type="button" class="save-btn" onclick="salvarFormTime(' + (id ? jsq(id) : 'null') + ')">Salvar</button></div>');
+  S.tm.lider = t.lider_email;
+}
+function salvarFormTime(id) {
+  gravar('salvarTime', { id: id, nome: $('tmNome').value, tipo: S.tm.tipo, regional: $('tmReg').value, lider_email: S.tm.lider, ativo: $('tmAtivo').checked }, cicloIdAtual())
+    .then(fecharModal, nada);
+}
+function admColab() {
+  var linhas = S.d.colaboradores.map(function (c) {
+    return '<tr><td><b>' + esc(c.nome) + '</b></td><td>' + esc(c.email) + '</td><td>' + esc(nomeTime(c.time_id) || '—') + '</td><td>' + esc(c.cargo) + '</td>' +
+      '<td class="c">' + esc(c.perfil) + '</td><td class="c">' + (c.ativo ? 'Sim' : 'Não') + '</td>' +
+      '<td><div class="adm-acoes"><button type="button" class="btn-sm ghost" onclick="abrirFormColab(' + jsq(c.email) + ')">Editar</button></div></td></tr>';
+  }).join('');
+  return '<div class="card"><div class="card-h"><div><div class="card-t">Colaboradores (' + S.d.colaboradores.length + ')</div><div class="card-sub">Perfil: admin (tudo), gestor (OKRs do próprio time), colaborador (check-in nos KRs em que participa). Admins também em Configurações › ADMINS.</div></div>' +
+    '<div class="adm-acoes">' + admBuscaHtml('Buscar pessoa') + '<button type="button" class="export-csv-btn" onclick="abrirColar(\'colab\')">📋 Colar lista</button><button type="button" class="save-btn" onclick="abrirFormColab()">＋ Novo</button></div></div>' +
+    '<div class="hist-section"><table class="hist-table adm-table" id="admTabela"><thead><tr><th>Nome</th><th>E-mail</th><th>Time</th><th>Cargo</th><th class="c">Perfil</th><th class="c">Ativo</th><th></th></tr></thead><tbody>' +
+    (linhas || '<tr><td colspan="7" class="c">Ninguém cadastrado. Use "Colar lista".</td></tr>') + '</tbody></table></div></div>';
+}
+function abrirFormColab(email) {
+  var c = email ? IX.colab[email] : { email: '', nome: '', time_id: '', cargo: '', perfil: 'colaborador', ativo: true };
+  abrirModal('<div class="modal-title">' + (email ? 'Editar colaborador' : 'Novo colaborador') + '</div>' +
+    '<div class="field row2"><div><label class="lbl">E-mail</label><input class="inp" id="cbEmail" value="' + esc(c.email) + '"' + (email ? ' disabled' : '') + ' placeholder="nome@brasas.com"></div>' +
+      '<div><label class="lbl">Nome</label><input class="inp" id="cbNome" value="' + esc(c.nome) + '"></div></div>' +
+    '<div class="field row2"><div><label class="lbl">Time</label><select class="inp" id="cbTime"><option value="">— sem time —</option>' +
+      S.d.times.map(function (t) { return '<option value="' + esc(t.id) + '"' + (t.id === c.time_id ? ' selected' : '') + '>' + esc(t.nome) + '</option>'; }).join('') + '</select></div>' +
+      '<div><label class="lbl">Cargo</label><input class="inp" id="cbCargo" value="' + esc(c.cargo) + '"></div></div>' +
+    '<div class="field row2"><div><label class="lbl">Perfil</label><select class="inp" id="cbPerfil">' + ['colaborador', 'gestor', 'admin'].map(function (p) {
+      return '<option' + (c.perfil === p ? ' selected' : '') + '>' + p + '</option>'; }).join('') + '</select></div>' +
+      '<div><label class="lbl">&nbsp;</label><label class="check-line"><input type="checkbox" id="cbAtivo"' + (c.ativo ? ' checked' : '') + '> Ativo</label></div></div>' +
+    '<div class="modal-actions"><button type="button" class="btn-ghost" onclick="fecharModal()">Cancelar</button><button type="button" class="save-btn" onclick="salvarFormColab(' + (email ? 'false' : 'true') + ')">Salvar</button></div>');
+}
+function salvarFormColab(novo) {
+  gravar('salvarColaborador', { novo: novo, email: $('cbEmail').value, nome: $('cbNome').value, time_id: $('cbTime').value, cargo: $('cbCargo').value,
+    perfil: $('cbPerfil').value, ativo: $('cbAtivo').checked }, cicloIdAtual()).then(fecharModal, nada);
+}
+function abrirColar(tipo) {
+  var times = tipo === 'times';
+  abrirModal('<div class="modal-title">Colar lista de ' + (times ? 'times' : 'colaboradores') + '</div>' +
+    '<div class="modal-sub">Uma linha por ' + (times ? 'time' : 'pessoa') + '. Colunas separadas por <b>;</b> ou copiadas direto do Sheets. ' + (times ? 'Nome igual atualiza.' : 'E-mail igual atualiza.') + '</div>' +
+    '<div class="solic-aviso"><b>Colunas:</b> ' + (times ? 'nome ; tipo (unidade ou área) ; regional ; e-mail do líder<br>Ex.: <i>Bangu ; unidade ; Zona Oeste ; diretor.bangu@brasas.com</i>' :
+      'e-mail ; nome ; time (nome ou id) ; cargo ; perfil (admin, gestor ou colaborador)<br>Ex.: <i>maria@brasas.com ; Maria Silva ; Bangu ; Diretora ; gestor</i>') + '</div>' +
+    '<div class="field"><textarea class="inp" id="colarTxt" style="min-height:220px;font-family:monospace;font-size:.82rem"></textarea></div>' +
+    '<div class="modal-actions"><button type="button" class="btn-ghost" onclick="fecharModal()">Cancelar</button><button type="button" class="save-btn" onclick="gravar(\'' +
+      (times ? 'salvarTimesEmLote' : 'salvarColaboradoresEmLote') + '\',$(\'colarTxt\').value,cicloIdAtual()).then(fecharModal,nada)">Importar</button></div>', 'largo');
+}
+
+function admModelos() {
+  var cards = S.d.modelos.map(function (m) {
+    return '<div class="card" style="margin-bottom:14px"><div class="card-h"><div><div class="card-t">📋 ' + esc(m.conjunto) + '</div><div class="card-sub">Objetivo: ' + esc(m.titulo_objetivo) + '</div></div>' +
+      '<div class="adm-acoes"><button type="button" class="btn-sm" onclick="abrirReplicar({modelo:' + jsq(m.conjunto) + '})">🧬 Usar</button>' +
+      '<button type="button" class="btn-sm ghost" onclick="abrirFormModelo(' + jsq(m.conjunto) + ')">Editar</button>' +
+      '<button type="button" class="btn-sm ghost" onclick="apagarModelo(' + jsq(m.conjunto) + ')">Apagar</button></div></div>' +
+      '<div class="hist-section"><table class="hist-table adm-table"><thead><tr><th>KR</th><th class="c">Finalidade</th><th class="c">Unidade</th><th class="c">Regra da meta</th></tr></thead><tbody>' +
+      m.krs.map(function (k) { return '<tr><td>' + esc(k.titulo) + '</td><td class="c">' + FIN[k.finalidade].ic + ' ' + FIN[k.finalidade].tx + (k.tipo_manter ? ' (' + k.tipo_manter + ')' : '') + '</td><td class="c">' + esc(k.unidade_medida) + '</td><td class="c">' + esc(k.regra_meta || '—') + '</td></tr>'; }).join('') +
+      '</tbody></table></div></div>';
+  }).join('');
+  return '<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:14px;gap:12px;flex-wrap:wrap"><div class="hint" style="margin:0">Modelo = objetivo + KRs prontos para replicar nas unidades. A regra da meta calcula a meta a partir do valor inicial: <b>+5</b> soma 5, <b>+5%</b> aumenta 5%, <b>-10%</b> reduz 10%, <b>=95</b> fixa.</div>' +
+    '<button type="button" class="save-btn" onclick="abrirFormModelo()">＋ Novo modelo</button></div>' + (cards || '<div class="card vazio">Nenhum modelo.</div>');
+}
+function abrirFormModelo(conj) {
+  var m = conj ? S.d.modelos.filter(function (x) { return x.conjunto === conj; })[0] : null;
+  S.md = { antigo: conj || '', conjunto: m ? m.conjunto : '', titulo_objetivo: m ? m.titulo_objetivo : '',
+    krs: m ? m.krs.map(function (k) { return Object.assign({}, k); }) : [{ titulo: '', finalidade: 'aumentar', tipo_manter: '', unidade_medida: '%', regra_meta: '', descricao: '' }] };
+  renderFormModelo();
+}
+function renderFormModelo() {
+  var m = S.md;
+  abrirModal('<div class="modal-title">' + (m.antigo ? 'Editar modelo' : 'Novo modelo') + '</div>' +
+    '<div class="field row2"><div><label class="lbl">Nome do modelo</label><input class="inp" value="' + esc(m.conjunto) + '" oninput="S.md.conjunto=this.value" placeholder="Padrão das unidades"></div>' +
+      '<div><label class="lbl">Título do objetivo</label><input class="inp" value="' + esc(m.titulo_objetivo) + '" oninput="S.md.titulo_objetivo=this.value"></div></div>' +
+    '<div class="field"><label class="lbl">KRs</label>' + m.krs.map(function (k, i) {
+      return '<div class="rep-krs"><div class="rep-kr" style="grid-template-columns:1fr 140px 120px 80px 80px 34px">' +
+        '<input class="inp" placeholder="Título do KR" value="' + esc(k.titulo) + '" oninput="S.md.krs[' + i + '].titulo=this.value">' +
+        '<select class="inp" onchange="S.md.krs[' + i + '].finalidade=this.value;S.md.krs[' + i + '].tipo_manter=this.value===\'manter\'?\'acima\':\'\';renderFormModelo()">' +
+          Object.keys(FIN).map(function (f) { return '<option value="' + f + '"' + (k.finalidade === f ? ' selected' : '') + '>' + FIN[f].tx + '</option>'; }).join('') + '</select>' +
+        (k.finalidade === 'manter' ? '<select class="inp" onchange="S.md.krs[' + i + '].tipo_manter=this.value">' + Object.keys(MANTER).map(function (x) { return '<option value="' + x + '"' + (k.tipo_manter === x ? ' selected' : '') + '>' + x + '</option>'; }).join('') + '</select>' : '<span></span>') +
+        '<input class="inp" placeholder="Unid." value="' + esc(k.unidade_medida) + '" oninput="S.md.krs[' + i + '].unidade_medida=this.value">' +
+        '<input class="inp" placeholder="Regra" title="+5, +5%, -10% ou =95" value="' + esc(k.regra_meta) + '" oninput="S.md.krs[' + i + '].regra_meta=this.value">' +
+        '<button type="button" class="del" onclick="S.md.krs.splice(' + i + ',1);renderFormModelo()">✕</button></div></div>';
+    }).join('') + '<button type="button" class="btn-link" onclick="S.md.krs.push({titulo:\'\',finalidade:\'aumentar\',tipo_manter:\'\',unidade_medida:\'%\',regra_meta:\'\',descricao:\'\'});renderFormModelo()">＋ Acrescentar KR</button></div>' +
+    '<div class="modal-actions"><button type="button" class="btn-ghost" onclick="fecharModal()">Cancelar</button><button type="button" class="save-btn" onclick="salvarFormModelo()">Salvar modelo</button></div>', 'largo');
+}
+function salvarFormModelo() {
+  var m = S.md;
+  gravar('salvarModelo', { conjuntoAntigo: m.antigo, conjunto: m.conjunto, titulo_objetivo: m.titulo_objetivo, krs: m.krs }, cicloIdAtual()).then(fecharModal, nada);
+}
+function apagarModelo(conj) {
+  confirmar({ titulo: 'Apagar modelo?', texto: '"' + conj + '". Os objetivos já criados com ele continuam.', ok: 'Apagar', perigo: true })
+    .then(function (r) { if (r) gravar('apagarModelo', conj, cicloIdAtual()).then(nada, nada); });
+}
+function admReps() {
+  var linhas = (S.d.replicacoes || []).map(function (r) {
+    return '<tr><td><b>' + esc(r.titulo) + '</b>' + (r.modelo_id ? '<div class="hint" style="margin:0">modelo: ' + esc(r.modelo_id) + '</div>' : '') + '</td><td class="c">' + r.unidades + '</td>' +
+      '<td>' + esc(nomeDe(r.criado_por)) + '</td><td class="c">' + fmtData(r.criado_em) + '</td>' +
+      '<td><div class="adm-acoes">' + (r.tem_checkin ? '<span class="chip" title="Alguma unidade já fez check-in: só arquivando objetivo por objetivo">com check-ins</span>' :
+        '<button type="button" class="btn-sm ghost" onclick="desfazerLote(' + jsq(r.id) + ',' + r.unidades + ')">Desfazer lote</button>') + '</div></td></tr>';
+  }).join('');
+  return '<div class="card"><div class="card-h"><div><div class="card-t">Replicações deste ciclo</div><div class="card-sub">Um lote = mesmo objetivo criado em várias unidades. Dá para desfazer o lote inteiro enquanto ninguém fez check-in.</div></div>' +
+    (cicloAberto() ? '<button type="button" class="save-btn" onclick="abrirReplicar()">🧬 Nova replicação</button>' : '') + '</div>' +
+    '<div class="hist-section"><table class="hist-table adm-table"><thead><tr><th>Objetivo</th><th class="c">Unidades</th><th>Criado por</th><th class="c">Em</th><th></th></tr></thead><tbody>' +
+    (linhas || '<tr><td colspan="5" class="c">Nenhuma replicação neste ciclo.</td></tr>') + '</tbody></table></div></div>';
+}
+function desfazerLote(id, n) {
+  confirmar({ titulo: 'Desfazer o lote?', texto: 'Apaga os ' + n + ' objetivos e todos os KRs deste lote. Não dá para desfazer.', ok: 'Desfazer lote', perigo: true })
+    .then(function (r) { if (r) gravar('desfazerReplicacao', id).then(nada, nada); });
+}
+function admConfig() {
+  var linhas = (S.d.configLinhas || []).map(function (c) {
+    return '<div class="field"><label class="lbl">' + esc(c.chave) + '</label>' +
+      (c.chave === 'ADMINS' ? '<textarea class="inp cfg" data-k="' + esc(c.chave) + '" style="min-height:60px">' + esc(c.valor) + '</textarea>' :
+        '<input class="inp cfg" data-k="' + esc(c.chave) + '" value="' + esc(c.valor) + '">') +
+      (c.descricao ? '<div class="hint">' + esc(c.descricao) + '</div>' : '') + '</div>';
+  }).join('');
+  return '<div class="adm-grid"><div class="card card-b"><div class="card-t">Configurações</div>' + linhas +
+    '<div class="modal-actions"><button type="button" class="save-btn" onclick="salvarConfigTela()">Salvar configurações</button></div></div>' +
+    '<div class="card card-b"><div class="card-t">Dados</div><div class="hint">Editou a planilha DB_OKR à mão (times, colaboradores, KRs)? O app guarda algumas listas por até 6 horas. Clique aqui para ler de novo da planilha e recalcular o progresso.</div>' +
+    '<div class="modal-actions" style="justify-content:flex-start"><button type="button" class="export-csv-btn" onclick="gravar(\'recarregarDados\',cicloIdAtual()).then(nada,nada)">🔄 Recarregar da planilha</button></div></div></div>';
+}
+function salvarConfigTela() {
+  var pares = {};
+  document.querySelectorAll('#abaAdmin .cfg').forEach(function (el) { pares[el.getAttribute('data-k')] = el.value; });
+  gravar('salvarConfig', pares, cicloIdAtual()).then(nada, nada);
+}
+
+/* ═══════════════════ MODAIS, MENUS, AVISOS ═══════════════════ */
+function abrirModal(html, tamanho) {
+  var card = $('modalCard');
+  var rolagem = $('modalBg').classList.contains('open') ? card.scrollTop : 0;
+  card.className = 'modal-card' + (tamanho ? ' ' + tamanho : '');
+  card.innerHTML = html;
+  $('modalBg').classList.add('open');
+  card.scrollTop = rolagem;
+}
+function fecharModal() { $('modalBg').classList.remove('open'); $('modalCard').innerHTML = ''; }
+
+// Confirmação: resolve com true/valor escolhido, ou null se cancelar
+var CONFIRMA_ = null;
+function confirmar(o) {
+  return new Promise(function (res) {
+    CONFIRMA_ = res;
+    var botoes = o.opcoes ? o.opcoes.map(function (op) {
+      return '<button type="button" class="' + (op.principal ? 'save-btn' : 'btn-ghost') + '" onclick="fecharConfirma(' + jsq(op.v) + ')">' + esc(op.tx) + '</button>';
+    }).join('') : '<button type="button" class="save-btn' + (o.perigo ? ' btn-danger' : '') + '" onclick="fecharConfirma(true)">' + esc(o.ok || 'Confirmar') + '</button>';
+    $('confirmCard').innerHTML = '<div class="modal-title">' + esc(o.titulo) + '</div><div class="modal-sub" style="margin-top:8px;line-height:1.5">' + esc(o.texto) + '</div>' +
+      '<div class="modal-actions"><button type="button" class="btn-ghost" onclick="fecharConfirma(null)">Cancelar</button>' + botoes + '</div>';
+    $('confirmBg').classList.add('open');
+  });
+}
+function fecharConfirma(v) {
+  $('confirmBg').classList.remove('open');
+  var r = CONFIRMA_; CONFIRMA_ = null;
+  if (r) r(v);
+}
+function toggleMenu(ev, id) {
+  ev.stopPropagation();
+  var m = $(id), aberto = m.classList.contains('open');
+  fecharMenus();
+  if (!aberto) m.classList.add('open');
+}
+function toggleMenuNovo(ev) { toggleMenu(ev, 'menuNovo'); }
+function fecharMenus() { document.querySelectorAll('.menu-pop.open').forEach(function (m) { m.classList.remove('open'); }); }
+
+var TOAST_T = null;
+function toast(msg, erro) {
+  var t = $('toast');
+  t.textContent = msg;
+  t.className = 'toast' + (erro ? ' erro' : '');
+  t.style.display = 'block';
+  clearTimeout(TOAST_T);
+  TOAST_T = setTimeout(function () { t.style.display = 'none'; }, erro ? 7000 : 3500);
+}
+function busy(on) { $('busy').classList.toggle('on', !!on); }
+
+/* ═══════════════════════════ INÍCIO ═══════════════════════════ */
+document.addEventListener('DOMContentLoaded', function () {
+  var boot = $('boot');
+  var abrirKr = boot.getAttribute('data-kr');
+  TOKEN = boot.getAttribute('data-token') || '';
+  HUB_URL = boot.getAttribute('data-hub') || '';
+  APP_URL = boot.getAttribute('data-app') || '';
+  if (HUB_URL) $('hubBackBtn').style.display = '';
+  if (!TOKEN) {
+    if (HUB_URL) { irParaHub(); return; }
+    $('screenLoading').style.display = 'none';
+    $('errorTxt').textContent = 'Abra o OKRoad pelo Hub BRASAS BI.';
+    $('screenError').style.display = 'flex';
+    return;
+  }
+  setInterval(verificarSessaoAgora, 5 * 60000);
+  document.addEventListener('visibilitychange', function () {
+    if (document.visibilityState === 'visible') verificarSessaoAgora();
+  });
+  document.addEventListener('click', function (e) { if (!e.target.closest('.menu-pop')) fecharMenus(); });
+  document.addEventListener('keydown', function (e) {
+    if (e.key !== 'Escape') return;
+    if ($('confirmBg').classList.contains('open')) fecharConfirma(null);
+    else if ($('modalBg').classList.contains('open')) fecharModal();
+    else if (S.drawerKr) fecharDrawer();
+  });
+  api('getInitialData', null).then(function (d) {
+    aplicarDados(d);
+    $('screenLoading').style.display = 'none';
+    $('screenMain').style.display = 'flex';
+    if (abrirKr) abrirKR(abrirKr);
+  }, function (e) {
+    $('screenLoading').style.display = 'none';
+    $('errorTxt').textContent = msgErro(e);
+    $('screenError').style.display = 'flex';
+  });
+});
+</script>

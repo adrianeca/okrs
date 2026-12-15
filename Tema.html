@@ -1,0 +1,682 @@
+<!--
+  ════════════════════════════════════════════════════════════════════════════
+  TEMA BRASAS BI — COMPLETO · versão 1.2 · 28/09/2026
+  Visual compartilhado dos webapps Horas, VR, VT e Estatística
+  ════════════════════════════════════════════════════════════════════════════
+  CÓPIA do modelo (Desktop/Claude/modelo-tema/Tema.html = assets/Tema.html da skill
+  tema-brasas). NÃO edite este arquivo dentro de um app: corrija no modelo e recopie
+  em todos. Guia: ~/.claude/skills/tema-brasas/GUIA.md
+
+  Sem opção de modo escuro (ex.: formulários): <html lang="pt-BR" data-tema-fixo="light">
+
+  Entra no <head> de cada Index.html com:  <?!= include('Tema'); ?>
+  (função include() no Code.gs). O <style> do próprio app vem DEPOIS e só traz o
+  que é específico dele.
+
+  Contém: tokens de cor (modo claro e escuro), tipografia, header, abas, filtros,
+  tabela (zebra, hover, campos bloqueados legíveis, valor inválido/alto), botões,
+  modais, liberações, dark mode (botão 🌙/☀️ + escolha salva), balão de ajuda (ⓘ)
+  e navegação por Enter/setas nas tabelas de lançamento (.entry-table).
+
+  Regra: cor nova vira TOKEN aqui (nos dois modos), nunca hex solto no app —
+  senão fica clara/ilegível no modo escuro.
+-->
+<style>
+:root {
+  --navy-900:#0a1628;--navy-800:#0f2035;--navy-700:#162d4a;
+  --navy-600:#1e3a5f;--navy-500:#2a4d76;--navy-400:#3d6b99;
+  --navy-300:#5a8aba;--navy-200:#89afd4;--navy-100:#c0d4e9;
+  --navy-50:#e8eff7;
+  --success-600:#15803d;--success-500:#22c55e;--success-100:#dcfce7;
+  --danger-600:#b91c1c;--danger-500:#ef4444;--danger-100:#fee2e2; /* 600 é cor de TEXTO de erro: #b91c1c dá 5,9:1 sobre o fundo rosa (#dc2626 dava 3,95:1) */
+  --warning-500:#f59e0b;
+  --white:#fff;
+  --gray-50:#f8fafc;--gray-100:#f1f5f9;--gray-200:#e2e8f0;
+  /* gray-400 = rótulos e legendas: #64748b dá 4,76:1 sobre branco (mínimo 4,5). O #94a3b8
+     do Tailwind dava 2,6:1 e o #6b7a90 da versão 1.0 dava 4,36:1 — os dois abaixo do mínimo. */
+  --gray-300:#cbd5e1;--gray-400:#64748b;--gray-500:#5b6b80;--gray-600:#475569;--gray-700:#334155;
+  --font:'DM Sans',-apple-system,sans-serif;
+  --radius:14px;
+  --shadow-sm:0 1px 3px rgba(10,22,40,.06);
+  --shadow-md:0 4px 16px rgba(10,22,40,.1);
+  /* Texto e fundos de linha como tokens próprios: o navy continua sendo usado como FUNDO
+     (header, cabeçalho da tabela, botão salvar), então o dark mode não pode simplesmente
+     inverter a escala navy — troca estes tokens em vez disso. */
+  --text:var(--navy-800);--text-2:var(--navy-700);
+  --row-alt:#e9eef5;      /* linhas pares da tabela (zebra) */
+  --row-hover:#dde5f0;
+  --edited-bg:#fffbeb;--edited-bg-hover:#fef3c7;
+  --badge-amber-bg:#fef3c7;--badge-amber-fg:#b45309;
+  --badge-blue-bg:#dbeafe;--badge-blue-fg:#1d4ed8;
+  --admissao-bg:#eff6ff;--admissao-bg-hover:#dbeafe; /* linha de admissão retroativa */
+  color-scheme:light;
+}
+/* DARK MODE — ligado pelo botão 🌙 do header (data-theme="dark" no <html>, guardado no
+   localStorage do navegador). Sem escolha salva, segue o tema do sistema operacional. */
+:root[data-theme="dark"] {
+  --white:#152238;
+  /* Textos claros de propósito (reclamação de leitura difícil, 25/09/2026): o texto
+     principal é quase branco e até o secundário (gray-400, rótulos e legendas) fica
+     acima de 7:1 de contraste sobre o fundo dos cards. gray-200 é a cor das bordas —
+     mais clara que o fundo o suficiente para os campos de digitação aparecerem. */
+  --gray-50:#1a2a42;--gray-100:#0d1826;--gray-200:#34496b;
+  --gray-300:#556b8c;--gray-400:#b3c0d2;--gray-500:#c5d0de;--gray-600:#d6dee9;--gray-700:#e2e8f0;
+  --navy-50:#1c3252;
+  --text:#f5f8fc;--text-2:#e6ecf4;
+  --row-alt:#1a2b45;--row-hover:#223756;
+  --edited-bg:#33290f;--edited-bg-hover:#3f3313;
+  --badge-amber-bg:#4a3510;--badge-amber-fg:#fbbf24;
+  --badge-blue-bg:#1e3a6b;--badge-blue-fg:#93c5fd;
+  --admissao-bg:#15294a;--admissao-bg-hover:#1c355c;
+  --success-100:#12351f;--success-600:#4ade80;
+  --danger-100:#3d1519;--danger-600:#f87171;
+  --shadow-sm:0 1px 3px rgba(0,0,0,.35);
+  --shadow-md:0 4px 16px rgba(0,0,0,.45);
+  color-scheme:dark;
+}
+*,*::before,*::after{box-sizing:border-box;margin:0;padding:0}
+body{font-family:var(--font);background:var(--gray-100);color:var(--text);min-height:100vh;line-height:1.5}
+
+/* ── LOADING / ERROR SCREENS ────────────────────────── */
+.overlay {
+  position:fixed;inset:0;z-index:9999;
+  background:linear-gradient(135deg,var(--navy-900) 0%,var(--navy-700) 60%,var(--navy-600) 100%);
+  display:flex;align-items:center;justify-content:center;
+}
+.spinner {
+  width:44px;height:44px;
+  border:3px solid rgba(255,255,255,.15);border-top-color:#fff;
+  border-radius:50%;animation:spin .75s linear infinite;margin-bottom:4px;
+}
+@keyframes spin{to{transform:rotate(360deg)}}
+.overlay p  {color:var(--navy-200);font-size:.9rem;margin-top:8px}
+.error-txt  {color:#fca5a5;font-weight:600;font-size:.95rem;max-width:360px;text-align:center;padding:0 16px}
+
+/* ── MAIN APP ──────────────────────────────────────────────── */
+#screenMain {display:none;flex-direction:column;min-height:100vh}
+
+/* HEADER */
+.app-header {
+  background:var(--navy-900);
+  border-bottom:1px solid rgba(255,255,255,.06);
+  padding:14px 32px;
+  display:flex;align-items:center;gap:20px;
+  box-shadow:0 2px 16px rgba(10,22,40,.35);
+  position:sticky;top:0;z-index:100;
+}
+.header-brand {display:flex;align-items:center;gap:12px}
+.header-brand-icon {
+  width:38px;height:38px;border-radius:10px;
+  background:linear-gradient(135deg,var(--navy-600),var(--navy-400));
+  display:flex;align-items:center;justify-content:center;font-size:1rem;
+}
+.header-brand h1 {font-size:1rem;font-weight:700;color:#fff;letter-spacing:-.01em}
+.header-brand p  {font-size:.7rem;color:var(--navy-300);margin-top:1px}
+.header-right {margin-left:auto;display:flex;align-items:center;gap:10px}
+.hub-back-btn {
+  display:flex;align-items:center;gap:5px;
+  background:rgba(255,255,255,.06);border:1px solid rgba(255,255,255,.1);
+  border-radius:8px;padding:6px 13px;
+  font-family:var(--font);font-size:.8rem;font-weight:600;color:var(--navy-200);
+  text-decoration:none;cursor:pointer;transition:background .15s,color .15s;white-space:nowrap;
+}
+.hub-back-btn:hover{background:rgba(255,255,255,.14);color:#fff}
+.period-pill {
+  display:flex;align-items:center;gap:6px;
+  background:rgba(255,255,255,.06);border:1px solid rgba(255,255,255,.1);
+  border-radius:8px;padding:7px 14px;
+}
+.period-pill span {font-size:.82rem;color:var(--navy-200);font-weight:500}
+.period-pill strong {font-size:.82rem;color:#fff;font-weight:700}
+.status-badge {
+  padding:5px 12px;border-radius:20px;
+  font-size:.7rem;font-weight:700;letter-spacing:.05em;text-transform:uppercase;
+}
+.badge-open   {background:rgba(34,197,94,.18);color:#4ade80;border:1px solid rgba(34,197,94,.25)}
+.badge-locked {background:rgba(239,68,68,.15);color:#f87171;border:1px solid rgba(239,68,68,.2)}
+.user-badge {
+  display:flex;align-items:center;gap:8px;
+  background:rgba(255,255,255,.07);border:1px solid rgba(255,255,255,.1);
+  border-radius:8px;padding:6px 14px;
+}
+.user-badge-name {font-size:.82rem;font-weight:600;color:#fff}
+.user-badge-unit {font-size:.7rem;color:var(--navy-300)}
+
+/* BODY — sem max-width: a tabela de lançamentos é larga e deve usar a tela toda */
+.app-body {flex:1;padding:28px 32px;width:100%;margin:0 auto}
+
+/* STAT PILLS */
+.stat-row {display:flex;flex-wrap:wrap;gap:10px;margin-bottom:18px}
+.stat-card {
+  display:inline-flex;align-items:center;gap:7px;
+  background:var(--white);border:1px solid var(--gray-200);
+  border-radius:999px;padding:9px 18px;box-shadow:var(--shadow-sm);
+}
+.stat-label {font-size:.72rem;font-weight:700;text-transform:uppercase;letter-spacing:.07em;color:var(--gray-400)}
+.stat-value {font-size:.92rem;font-weight:700;color:var(--text)}
+
+/* TABS PANEL */
+.tabs-panel {
+  background:var(--white);border:1px solid var(--gray-200);
+  border-radius:var(--radius);overflow:hidden;box-shadow:var(--shadow-sm);
+}
+.tab-panel {display:none}
+.tab-panel.active {display:block}
+
+/* VIEW SELECTOR (pílulas, acima do card de filtros) */
+.tabs-nav {display:flex;gap:10px;flex-wrap:wrap;margin-bottom:18px}
+.tab-btn {
+  padding:10px 18px;border:1.5px solid var(--gray-200);border-radius:10px;
+  background:var(--white);cursor:pointer;
+  font-family:var(--font);font-size:.87rem;font-weight:700;color:var(--text-2);
+  transition:background .15s,color .15s,border-color .15s;
+}
+.tab-btn:hover {border-color:var(--navy-300)}
+.tab-btn.active {background:var(--navy-900);border-color:var(--navy-900);color:#fff}
+
+/* TABLE CARD HEADER (título + subtítulo + contador de registros) */
+.table-card-header {
+  display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:12px;
+  padding:18px 20px;border-bottom:1px solid var(--gray-200);
+}
+.table-card-title {font-size:.98rem;font-weight:700;color:var(--text)}
+.table-card-sub {font-size:.82rem;color:var(--gray-400);margin-top:2px}
+.records-pill {
+  background:var(--gray-100);color:var(--gray-600);border-radius:999px;
+  font-size:.78rem;font-weight:700;padding:5px 14px;white-space:nowrap;
+}
+
+/* ── SELECTOR BAR ──────────────────────────────────────────── */
+.selector-label {
+  display:block;font-size:.72rem;font-weight:700;text-transform:uppercase;
+  letter-spacing:.07em;color:var(--gray-400);margin-bottom:6px;
+}
+.emp-dropdown {
+  min-width:300px;padding:9px 12px;
+  border:1.5px solid var(--gray-200);border-radius:8px;
+  font-family:var(--font);font-size:.88rem;color:var(--text);
+  background:var(--white);outline:none;cursor:pointer;
+  transition:border-color .15s,box-shadow .15s;
+}
+.emp-dropdown:focus {border-color:var(--navy-500);box-shadow:0 0 0 3px rgba(42,77,118,.12)}
+.emp-dropdown:disabled {background:var(--gray-100);color:var(--gray-400);cursor:not-allowed}
+
+/* ── MULTISELECT DROPDOWN (unidades/ano/mês) ──────────────────────── */
+.multiselect {position:relative}
+.multiselect-btn {
+  display:flex;align-items:center;justify-content:space-between;gap:10px;
+  min-width:200px;text-align:left;
+}
+.multiselect-caret {font-size:.65rem;color:var(--gray-400)}
+.multiselect-panel {
+  display:none;position:absolute;top:calc(100% + 4px);left:0;z-index:20;
+  min-width:220px;max-height:240px;overflow-y:auto;
+  background:var(--white);border:1.5px solid var(--gray-200);border-radius:8px;
+  box-shadow:0 8px 24px rgba(0,0,0,.14);padding:6px;
+}
+.multiselect-panel.open {display:block}
+.multiselect-option {
+  display:flex;align-items:center;gap:8px;padding:7px 8px;border-radius:6px;
+  font-size:.85rem;color:var(--text);cursor:pointer;
+}
+.multiselect-option:hover {background:var(--gray-50)}
+.multiselect-option input {cursor:pointer;margin:0}
+
+/* ── NO SELECTION HINT ─────────────────────────────────────── */
+.no-sel-hint {
+  text-align:center;padding:52px 24px;color:var(--gray-400);
+  font-size:.88rem;font-style:italic;
+}
+
+/* NUMBER INPUTS */
+input[type=number] {
+  padding:6px 8px;width:64px;
+  border:1px solid var(--gray-200);border-radius:7px;
+  text-align:center;font-family:var(--font);font-size:.92rem;font-weight:600;color:var(--text);
+  background:var(--white);transition:border-color .15s,box-shadow .15s;
+  -moz-appearance:textfield;appearance:textfield;
+}
+input[type=number]::-webkit-inner-spin-button,
+input[type=number]::-webkit-outer-spin-button{-webkit-appearance:none}
+input[type=number]:focus {
+  outline:none;border-color:var(--navy-500);
+  box-shadow:0 0 0 3px rgba(42,77,118,.12);
+}
+/* Campo bloqueado (mês fechado / prazo encerrado): o número precisa continuar LEGÍVEL —
+   é o dado que o diretor e o DP estão consultando. Antes era gray-300 sobre gray-100,
+   quase invisível. O "bloqueado" é sinalizado pelo fundo e pelo cursor, não pelo texto. */
+input[type=number]:disabled {
+  background:var(--gray-100);color:var(--gray-600);opacity:1;-webkit-text-fill-color:var(--gray-600);
+  border-color:var(--gray-200);cursor:not-allowed;
+}
+
+/* BARRA DE SALVAR (na linha das abas, dentro da .sticky-nav-bar) */
+.tabs-nav {align-items:center}
+.save-bar {margin-left:auto;display:flex;align-items:center;gap:12px;flex-wrap:wrap;justify-content:flex-end}
+.save-bar .lock-notice {margin-right:0}
+.save-btn {
+  background:var(--navy-800);color:#fff;border:none;
+  padding:11px 28px;border-radius:8px;font-family:var(--font);
+  font-size:.9rem;font-weight:700;cursor:pointer;letter-spacing:.01em;
+  transition:background .15s;
+}
+.save-btn:hover:not(:disabled){background:var(--navy-600)}
+.save-btn:disabled{opacity:.45;cursor:not-allowed}
+.status-msg {
+  font-size:.84rem;font-weight:600;padding:8px 16px;border-radius:8px;display:none;
+}
+.status-msg.success{background:var(--success-100);color:var(--success-600);display:block}
+.status-msg.error  {background:var(--danger-100);color:var(--danger-600);display:block}
+.status-msg.saving {background:var(--navy-50);color:var(--navy-600);display:block}
+.lock-notice {
+  background:rgba(239,68,68,.07);border:1px solid rgba(239,68,68,.2);
+  border-radius:8px;padding:9px 16px;color:var(--danger-600);
+  font-size:.82rem;font-weight:600;margin-right:auto;
+}
+
+/* STICKY NAV BAR (tabs + filtros colados abaixo do header ao rolar) */
+.sticky-nav-bar {
+  position:sticky;
+  top:68px;
+  z-index:90;
+  background:var(--gray-100);
+  padding-bottom:18px;
+}
+/* FILTER CARD (card branco independente, acima das pills e da tabela) */
+.filter-card {
+  background:var(--white);border:1px solid var(--gray-200);
+  border-radius:var(--radius);padding:18px 20px;
+  margin-bottom:0;box-shadow:var(--shadow-md);
+}
+.filter-row {display:flex;gap:28px;flex-wrap:wrap;align-items:center}
+.filter-actions {margin-left:auto;display:flex;gap:10px;align-items:center}
+.clear-filters-btn {
+  background:var(--white);border:1.5px solid var(--gray-200);border-radius:8px;
+  padding:9px 16px;font-family:var(--font);font-size:.85rem;font-weight:600;
+  color:var(--gray-500);cursor:pointer;transition:border-color .15s,color .15s;
+}
+.clear-filters-btn:hover {border-color:var(--navy-300);color:var(--text-2)}
+.export-csv-btn {
+  display:inline-flex;align-items:center;gap:6px;
+  background:var(--white);border:1.5px solid var(--navy-300);border-radius:8px;
+  padding:9px 16px;font-family:var(--font);font-size:.85rem;font-weight:600;
+  color:var(--text-2);cursor:pointer;transition:background .15s;
+}
+.export-csv-btn:hover {background:var(--navy-50)}
+
+.copy-btn {
+  display:inline-flex;align-items:center;gap:7px;
+  background:linear-gradient(135deg,var(--warning-500),#f97316);
+  border:1.5px solid transparent;border-radius:8px;
+  padding:8px 16px;font-family:var(--font);font-size:.82rem;font-weight:700;
+  color:#fff;cursor:pointer;white-space:nowrap;
+  box-shadow:0 2px 10px rgba(245,158,11,.35);
+  transition:background .15s,box-shadow .15s,transform .1s;
+  animation:copyPulse 2.2s ease-in-out infinite;
+}
+.copy-btn:hover {box-shadow:0 4px 14px rgba(245,158,11,.5);transform:translateY(-1px)}
+.copy-btn:active {transform:translateY(0)}
+.copy-btn-icon {font-size:.95rem;line-height:1}
+@keyframes copyPulse {
+  0%,100% {box-shadow:0 2px 10px rgba(245,158,11,.35)}
+  50%     {box-shadow:0 2px 16px rgba(245,158,11,.65)}
+}
+
+.row-del-btn {
+  background:none;border:none;cursor:pointer;
+  color:var(--gray-400);font-size:.95rem;line-height:1;
+  padding:5px 7px;border-radius:6px;
+  transition:background .15s,color .15s;
+}
+.row-del-btn:hover {background:var(--danger-100);color:var(--danger-600)}
+
+.comment-btn {
+  background:none;border:none;cursor:pointer;
+  color:var(--gray-300);font-size:.95rem;line-height:1;
+  padding:5px 7px;border-radius:6px;
+  transition:background .15s,color .15s;
+}
+.comment-btn:hover:not(:disabled) {background:var(--navy-50);color:var(--navy-600)}
+.comment-btn:disabled {cursor:not-allowed;opacity:.4}
+.comment-btn.has-comment {color:var(--warning-500)}
+
+/* Valor fora do comum: vermelho = o servidor recusa; amarelo = alto, conferir */
+input[type=number].is-invalid {border-color:var(--danger-600);background:var(--danger-100);color:var(--danger-600);font-weight:700}
+input[type=number].is-high    {border-color:var(--warning-500);background:var(--badge-amber-bg);color:var(--badge-amber-fg);font-weight:700}
+.kbd-hint {color:var(--gray-400)}
+
+/* ── TABELA DE LANÇAMENTOS (estilo relatório, bordas leves) ───── */
+.hist-section {padding:20px;overflow-x:auto}
+.hist-table {
+  width:100%;border-collapse:collapse;font-size:.9rem;margin-bottom:16px;
+}
+.hist-table th, .hist-table td {
+  padding:10px 10px;text-align:center;
+  border-bottom:1px solid var(--gray-200);
+}
+.hist-table th {
+  background:var(--navy-800);color:#fff;font-weight:700;
+  font-size:.74rem;text-transform:uppercase;letter-spacing:.04em;white-space:nowrap;
+  padding:9px 8px;border-bottom:1px solid var(--navy-600);
+  border-left:1px solid rgba(255,255,255,.08);
+}
+.hist-table th:first-child {border-left:none}
+/* Zebra: linhas pares um tom mais escuras. Pintado no <td> (não no <tr>) para as regras
+   de linha editada/admissão abaixo, que também pintam o <td>, continuarem vencendo. */
+.hist-table tbody tr:nth-child(even) td {background:var(--row-alt)}
+.hist-table tbody tr:hover td {background:var(--row-hover)}
+
+/* Ícone ⓘ no cabeçalho "Total de Horas" + balão explicativo (#totalTip, position:fixed
+   no <body> — dentro da tabela seria cortado pelo overflow da .hist-section) */
+.th-info {
+  display:inline-flex;align-items:center;justify-content:center;
+  width:15px;height:15px;margin-left:5px;border-radius:50%;
+  background:rgba(255,255,255,.18);color:#fff;font-size:.62rem;font-weight:800;
+  text-transform:none;cursor:help;vertical-align:1px;
+}
+.th-info:hover, .th-info:focus {background:rgba(255,255,255,.35);outline:none}
+.info-tip {
+  position:fixed;z-index:6000;display:none;max-width:320px;
+  background:var(--navy-900);color:#e5ebf3;border:1px solid rgba(255,255,255,.12);
+  border-radius:10px;padding:12px 14px;font-size:.78rem;line-height:1.5;
+  box-shadow:0 8px 24px rgba(0,0,0,.3);text-align:left;pointer-events:none;
+}
+.info-tip.open {display:block}
+.info-tip strong {color:#fff}
+.info-tip .tip-formula {
+  margin:6px 0;padding:6px 8px;border-radius:6px;background:rgba(255,255,255,.07);
+  font-weight:600;color:#fff;
+}
+.info-tip .tip-minus {color:#fca5a5}
+.info-tip .tip-note {color:var(--navy-200);font-size:.72rem}
+
+/* Linha com valor alterado após o lançamento original: SÓ o selo "✎ editado".
+   A linha não é mais pintada de âmbar (25/09/2026, pedido da Adriane): com zebra +
+   admissão + editado a tabela ficava colorida demais e confusa. A classe tr.row-edited
+   continua sendo posta pelos apps (o title com autor/data fica nela), só não pinta. */
+.edited-badge {
+  display:inline-block;margin-left:6px;padding:1px 8px;border-radius:999px;
+  font-size:.7rem;font-weight:700;color:var(--badge-amber-fg);background:var(--badge-amber-bg);
+  border:1px solid var(--warning-500);
+  vertical-align:1px;cursor:default;white-space:nowrap;
+}
+/* Admissão retroativa ("+ Adicionar" no mês anterior): linha e selo azuis (vence a zebra). */
+.add-prev-toggle {
+  display:flex;align-items:center;gap:6px;font-size:.82rem;color:var(--gray-700);
+  padding:6px 10px;border-radius:8px;background:var(--white);border:1px solid var(--gray-200);cursor:pointer;
+}
+.add-prev-toggle input {cursor:pointer;margin:0}
+.admissao-badge {
+  display:inline-block;margin-left:6px;padding:1px 7px;border-radius:999px;
+  font-size:.66rem;font-weight:700;color:var(--badge-blue-fg);background:var(--badge-blue-bg);
+  vertical-align:1px;cursor:default;white-space:nowrap;
+}
+.hist-table tbody tr.row-admissao td {background:var(--admissao-bg)}
+.hist-table tbody tr.row-admissao:hover td {background:var(--admissao-bg-hover)}
+/* Asterisco no campo específico alterado numa edição via liberação pós-dia-11 */
+.lib-star {color:#dc2626;font-weight:800;cursor:default;margin-left:2px}
+
+.entry-table td {padding:6px 6px}
+
+.add-row-bar {
+  display:flex;align-items:center;gap:10px;flex-wrap:wrap;
+  padding:16px 20px;border-top:1px solid var(--gray-200);background:var(--gray-50);
+}
+.add-row-label {font-size:.84rem;font-weight:600;color:var(--gray-600)}
+
+/* ── ADMINISTRAÇÃO (liberações temporárias) ──────────────────── */
+.liber-card {
+  background:var(--white);border:1px solid var(--gray-200);border-radius:12px;
+  padding:20px;max-width:560px;
+}
+.liber-card-title {
+  font-size:.72rem;font-weight:700;text-transform:uppercase;letter-spacing:.07em;
+  color:var(--gray-400);margin-bottom:14px;
+}
+.liber-form {display:flex;gap:10px;flex-wrap:wrap}
+.liber-input {
+  flex:1;min-width:220px;padding:10px 14px;
+  border:1.5px solid var(--gray-200);border-radius:8px;
+  font-family:var(--font);font-size:.88rem;color:var(--text);outline:none;background:var(--white);
+  transition:border-color .15s,box-shadow .15s;
+}
+.liber-input:focus {border-color:var(--navy-500);box-shadow:0 0 0 3px rgba(42,77,118,.12)}
+.liber-status {font-size:.82rem;font-weight:600;margin-top:10px}
+.liber-status.error   {color:var(--danger-600)}
+.liber-status.success {color:var(--success-600)}
+.status-pill {padding:4px 12px;border-radius:20px;font-size:.72rem;font-weight:700;display:inline-block}
+.status-pill.ativa    {background:var(--success-100);color:var(--success-600)}
+.status-pill.expirada {background:var(--gray-100);color:var(--gray-400)}
+.status-pill.pendente  {background:var(--badge-amber-bg);color:var(--badge-amber-fg)}
+.status-pill.aprovada  {background:var(--success-100);color:var(--success-600)}
+.status-pill.reprovada {background:var(--danger-100);color:var(--danger-600)}
+
+/* ── SOLICITAÇÕES DE LIBERAÇÃO (modais) ─────────────────────── */
+.modal-backdrop {
+  position:fixed;inset:0;z-index:5000;background:rgba(10,22,40,.45);
+  display:none;align-items:center;justify-content:center;padding:16px;
+}
+.modal-backdrop.open {display:flex}
+.modal-card {
+  background:var(--white);border-radius:var(--radius);box-shadow:var(--shadow-md);
+  width:100%;max-width:500px;padding:26px;max-height:90vh;overflow-y:auto;
+}
+.modal-title {font-size:1.05rem;font-weight:700;color:var(--text)}
+.modal-sub   {font-size:.84rem;color:var(--gray-500);margin-top:2px}
+.modal-label {
+  display:block;font-size:.72rem;font-weight:700;text-transform:uppercase;
+  letter-spacing:.06em;color:var(--gray-400);margin:16px 0 6px;
+}
+.modal-select, .modal-textarea {
+  width:100%;padding:10px 14px;border:1.5px solid var(--gray-200);border-radius:8px;
+  font-family:var(--font);font-size:.88rem;color:var(--text);outline:none;background:var(--white);
+  transition:border-color .15s,box-shadow .15s;
+}
+.modal-textarea {resize:vertical;min-height:84px}
+.modal-select:focus, .modal-textarea:focus {border-color:var(--navy-500);box-shadow:0 0 0 3px rgba(42,77,118,.12)}
+.modal-actions {display:flex;justify-content:flex-end;gap:10px;margin-top:22px}
+.btn-ghost {
+  background:none;border:1.5px solid var(--gray-200);border-radius:8px;
+  padding:10px 18px;font-family:var(--font);font-size:.86rem;font-weight:600;
+  color:var(--gray-500);cursor:pointer;transition:border-color .15s,color .15s;
+}
+.btn-ghost:hover {border-color:var(--gray-300);color:var(--text)}
+.save-btn.btn-danger {background:#dc2626;border-color:#dc2626}
+/* vermelho fixo nos dois modos: o --danger-600 do escuro é claro (é cor de TEXTO) e
+   deixaria o botão rosa com letra branca */
+.save-btn.btn-danger:hover:not(:disabled) {background:#b91c1c}
+.modal-status {font-size:.82rem;font-weight:600;margin-top:12px}
+.modal-status.error {color:var(--danger-600)}
+.solic-pend-box {
+  background:#fef3c7;border:1px solid #fbbf24;border-radius:8px;
+  padding:14px 16px;font-size:.86rem;color:#92400e;line-height:1.5;margin-top:16px;
+}
+.solic-aviso {
+  background:var(--gray-50);border:1px solid var(--gray-200);border-left:3px solid var(--navy-500);
+  border-radius:8px;padding:10px 13px;font-size:.79rem;color:var(--gray-600);
+  line-height:1.45;margin-top:16px;
+}
+.solic-aviso strong {color:var(--text)}
+.solic-summary {
+  background:var(--gray-50);border:1px solid var(--gray-200);border-radius:8px;
+  padding:14px 16px;font-size:.85rem;color:var(--text);margin-top:16px;line-height:1.6;
+}
+.solic-summary .lbl {color:var(--gray-500)}
+.solic-action-btn {
+  border:none;border-radius:7px;padding:6px 13px;font-family:var(--font);
+  font-size:.76rem;font-weight:700;cursor:pointer;transition:filter .15s;
+}
+.solic-action-btn:hover {filter:brightness(1.08)}
+.solic-action-btn.aprovar  {background:var(--success-100);color:var(--success-600)}
+.solic-action-btn.reprovar {background:var(--danger-100);color:var(--danger-600)}
+.solic-obs-cell {max-width:220px;white-space:normal;font-size:.78rem;color:var(--gray-600)}
+
+/* Botão de tema no header */
+.theme-toggle {padding:6px 10px;font-size:.9rem;line-height:1}
+
+/* Ajustes do dark mode que não se resolvem só trocando tokens */
+:root[data-theme="dark"] .app-header {background:#070f1c;border-bottom-color:rgba(255,255,255,.08)}
+:root[data-theme="dark"] .hist-table th {background:#0a1628;border-bottom-color:#26395a}
+:root[data-theme="dark"] .tab-btn.active {background:var(--navy-500);border-color:var(--navy-500)}
+:root[data-theme="dark"] .save-btn {background:var(--navy-500)}
+:root[data-theme="dark"] .save-btn:hover:not(:disabled) {background:var(--navy-400)}
+:root[data-theme="dark"] .export-csv-btn {border-color:var(--navy-400)}
+:root[data-theme="dark"] .status-msg.saving {color:var(--navy-200)}
+:root[data-theme="dark"] .comment-btn:hover:not(:disabled) {color:var(--navy-200)}
+:root[data-theme="dark"] .solic-pend-box {background:#3a2a0c;border-color:#8a6212;color:#fcd34d}
+:root[data-theme="dark"] .solic-aviso {border-left-color:var(--navy-300)}
+:root[data-theme="dark"] input[type=number]:disabled {color:var(--gray-500);-webkit-text-fill-color:var(--gray-500);background:#111d31}
+:root[data-theme="dark"] .modal-backdrop {background:rgba(0,0,0,.6)}
+:root[data-theme="dark"] .info-tip {background:#24395a;border-color:rgba(255,255,255,.2)}
+
+@media(max-width:900px){
+  .app-header{padding:12px 16px}
+  .app-body{padding-left:16px;padding-right:16px}
+  .header-right .period-pill{display:none}
+  .emp-dropdown{min-width:220px}
+}
+</style>
+<script>
+// ── TEMA (claro/escuro) ─────────────────────────────────────
+// Aplica o tema ANTES do body aparecer (sem "piscar" claro ao abrir no modo escuro).
+// Escolha salva no localStorage (TEMA_CHAVE_); sem escolha, segue o tema do sistema.
+// Cada webapp do Apps Script tem origem própria, então a chave não se mistura entre
+// apps. TEMA_CHAVES_ANTIGAS_: nomes que cada app usava antes do tema compartilhado —
+// lidos para ninguém perder a escolha que já tinha feito.
+var TEMA_CHAVE_ = 'brasas-tema';
+var TEMA_CHAVES_ANTIGAS_ = ['horas-theme', 'vr-theme', 'vtTheme', 'estat_tema'];
+function temaSalvo_() {
+  try {
+    var t = localStorage.getItem(TEMA_CHAVE_);
+    for (var i = 0; !t && i < TEMA_CHAVES_ANTIGAS_.length; i++) t = localStorage.getItem(TEMA_CHAVES_ANTIGAS_[i]);
+    return (t === 'dark' || t === 'light') ? t : null;
+  } catch (e) { return null; }
+}
+function temaSistema_() {
+  return (window.matchMedia && matchMedia('(prefers-color-scheme: dark)').matches) ? 'dark' : 'light';
+}
+// Tema FIXO: app sem opção de modo escuro (ex.: formulários) declara no <html>
+//   <html lang="pt-BR" data-tema-fixo="light">
+// e fica sempre claro — ignora escolha salva e tema do sistema. Sem o atributo, o
+// comportamento é o normal (escolha salva > sistema).
+function temaFixo_() {
+  var f = document.documentElement.getAttribute('data-tema-fixo');
+  return (f === 'dark' || f === 'light') ? f : null;
+}
+document.documentElement.setAttribute('data-theme', temaFixo_() || temaSalvo_() || temaSistema_());
+// Sem escolha salva, acompanha na hora se o sistema trocar de tema (ex.: Windows no
+// modo escuro automático ao anoitecer). Quem clicou no botão fica com a escolha dele.
+if (window.matchMedia) {
+  var mqTema_ = matchMedia('(prefers-color-scheme: dark)');
+  var seguirSistema_ = function() {
+    if (temaFixo_() || temaSalvo_()) return;
+    document.documentElement.setAttribute('data-theme', temaSistema_());
+    applyThemeButton();
+  };
+  if (mqTema_.addEventListener) mqTema_.addEventListener('change', seguirSistema_);
+  else if (mqTema_.addListener) mqTema_.addListener(seguirSistema_);
+}
+
+// Botão do header: <button id="themeToggleBtn" class="hub-back-btn theme-toggle" type="button" onclick="toggleTheme()">🌙</button>
+function applyThemeButton() {
+  var dark = document.documentElement.getAttribute('data-theme') === 'dark';
+  var btn = document.getElementById('themeToggleBtn');
+  if (!btn) return;
+  btn.textContent = dark ? '☀️' : '🌙';
+  btn.title = dark ? 'Voltar ao modo claro' : 'Ativar modo escuro';
+  btn.setAttribute('aria-label', btn.title);
+}
+function toggleTheme() {
+  if (temaFixo_()) return;
+  var next = document.documentElement.getAttribute('data-theme') === 'dark' ? 'light' : 'dark';
+  document.documentElement.setAttribute('data-theme', next);
+  try { localStorage.setItem(TEMA_CHAVE_, next); } catch (e) {}
+  applyThemeButton();
+}
+document.addEventListener('DOMContentLoaded', applyThemeButton);
+
+// ── BALÃO DE AJUDA (ⓘ) ──────────────────────────────────────
+// Uso: <span class="th-info" tabindex="0" aria-describedby="ID_DO_BALAO"
+//        onmouseenter="showInfoTip(this)" onmouseleave="hideInfoTip(this)"
+//        onfocus="showInfoTip(this)" onblur="hideInfoTip(this)">i</span>
+// e, direto no <body>, <div id="ID_DO_BALAO" class="info-tip" role="tooltip">…</div>.
+// O balão fica no <body> com position:fixed porque dentro de uma tabela com rolagem
+// seria cortado pelo overflow.
+function infoTipDe_(anchor) {
+  var id = anchor && anchor.getAttribute('aria-describedby');
+  return id ? document.getElementById(id) : null;
+}
+function showInfoTip(anchor) {
+  var tip = infoTipDe_(anchor);
+  if (!tip) return;
+  tip.classList.add('open');
+  var a = anchor.getBoundingClientRect();
+  var w = tip.offsetWidth, h = tip.offsetHeight;
+  var left = Math.min(Math.max(8, a.left + a.width / 2 - w / 2), window.innerWidth - w - 8);
+  var top  = a.bottom + 8;
+  if (top + h > window.innerHeight - 8) top = Math.max(8, a.top - h - 8);
+  tip.style.left = left + 'px';
+  tip.style.top  = top + 'px';
+}
+function hideInfoTip(anchor) {
+  var tip = infoTipDe_(anchor);
+  if (tip) tip.classList.remove('open');
+}
+// ── NAVEGAÇÃO PELO TECLADO NAS TABELAS DE LANÇAMENTO (estilo planilha) ──
+// Vale para qualquer <input type="number"> dentro de uma .entry-table:
+//   Enter / ↓ = mesmo campo na linha de baixo · Shift+Enter / ↑ = linha de cima ·
+//   ← → = campo vizinho na mesma linha · Tab continua normal.
+// "Mesmo campo" = mesma coluna (td) e mesma posição dentro da célula — no VT uma
+// célula pode ter vários campos (trechos de ida/volta); se a linha de baixo tiver
+// menos, vai para o último daquela célula. Linhas sem campo liberado naquela coluna
+// (mês fechado, bloqueio) são puladas. Selects não entram: neles as setas trocam a
+// opção, que é o comportamento esperado.
+// ↑↓ têm preventDefault porque num input number mudariam o valor sem querer; pelo
+// mesmo motivo a rodinha do mouse tira o foco do campo. Ao entrar no campo o valor
+// fica selecionado (digitar substitui). Listener no document: sobrevive a qualquer
+// redesenho da tabela.
+(function() {
+  var SEL = 'input[type=number]:not([disabled])';
+  function campoDaTabela_(el) {
+    return el && el.tagName === 'INPUT' && el.type === 'number' && el.closest('.entry-table tbody');
+  }
+  function focar_(el) {
+    if (!el) return false;
+    el.focus();
+    try { el.select(); } catch (e) {}
+    return true;
+  }
+  function moverVertical_(input, passo) {
+    var td = input.closest('td'), tr = td.parentNode;
+    var col = Array.prototype.indexOf.call(tr.children, td);
+    var pos = Array.prototype.indexOf.call(td.querySelectorAll(SEL), input);
+    var linhas = Array.prototype.slice.call(tr.parentNode.children);
+    for (var i = linhas.indexOf(tr) + passo; i >= 0 && i < linhas.length; i += passo) {
+      var cel = linhas[i].children[col];
+      var ins = cel ? cel.querySelectorAll(SEL) : [];
+      if (ins.length) return focar_(ins[Math.min(pos, ins.length - 1)]);
+    }
+    return false;
+  }
+  document.addEventListener('keydown', function(e) {
+    var t = e.target;
+    if (!campoDaTabela_(t) || e.ctrlKey || e.metaKey || e.altKey) return;
+    var k = e.key;
+    if (k === 'Enter' || k === 'ArrowDown' || k === 'ArrowUp') {
+      e.preventDefault();
+      moverVertical_(t, (k === 'ArrowUp' || (k === 'Enter' && e.shiftKey)) ? -1 : 1);
+    } else if (k === 'ArrowLeft' || k === 'ArrowRight') {
+      var ins = Array.prototype.slice.call(t.closest('tr').querySelectorAll(SEL));
+      var alvo = ins[ins.indexOf(t) + (k === 'ArrowLeft' ? -1 : 1)];
+      if (alvo) { e.preventDefault(); focar_(alvo); }
+    }
+  });
+  document.addEventListener('focusin', function(e) {
+    if (campoDaTabela_(e.target)) { try { e.target.select(); } catch (err) {} }
+  });
+  document.addEventListener('wheel', function(e) {
+    var t = e.target;
+    if (campoDaTabela_(t) && document.activeElement === t) t.blur();
+  }, { passive: true });
+})();
+</script>
