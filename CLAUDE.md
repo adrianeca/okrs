@@ -44,6 +44,19 @@ e `origem = comentario`.
 Cache_Progresso guarda só valor/progresso por KR; esperado, status e "desatualizado"
 são recalculados a cada abertura (dependem da data de hoje).
 
+## Pacote 1 da comparação com o Qulture (29/12/2026)
+
+- Origem: slides do chefe dela, "qulture-rocks-catalogo-de-telas"
+  (`1MqRgi1DNZ-aV7C_jwO7NuvL_4o131r7-_rPT0wtlFAE`). Feito: metas parciais, pausar KR, exportar,
+  duplicar para outro ciclo, reordenar, KR com check-in arquivado, tipo/nível/finalidade travados.
+- Ainda falta: Analytics e Dashboard gerencial (próximos), Mapa Estratégico, Tarefas, travar KR,
+  permissões por ciclo. Avaliação e PDI: fora do OKRoad, a confirmar com o chefe dela.
+- **`KRs.ordem` casa o mesmo KR entre unidades e nunca muda.** A ordem na tela é `posicao`.
+- KRs: ler sempre por `krsAtivos_()` (exclui arquivados), não `lerAba_('KRs')` direto.
+- `MetasParciais.valor_planejado` é sempre o ACUMULADO; `tipo` só diz como foi digitado.
+- Coluna nova no esquema: usar `exigirColuna_` antes de gravar nela (senão grava no vazio).
+- Excel: SheetJS 0.18.5 via jsdelivr, carregado só ao exportar (evita novo escopo no manifesto).
+
 ## Tema BRASAS
 
 - Usa `Tema.html` **1.2** (completo) — cópia de `Desktop/Claude/modelo-tema`. Não editar aqui.
@@ -59,5 +72,6 @@ são recalculados a cada abertura (dependem da data de hoje).
 ## Verificação
 
 - 15/12/2026: sintaxe de todos os `.gs` e do `<script>` conferida (esprima); toda chamada
-  `api/gravar` da tela tem função no servidor. **Ainda não aberto no navegador nem rodado no
-  Apps Script** — conferir na primeira publicação (claro, escuro, celular).
+  `api/gravar` da tela tem função no servidor. **Ainda não rodado no Apps Script.**
+- 29/12/2026: pacote 1 testado com o Apps Script simulado (planilha em memória) e a tela no
+  Chromium: claro, escuro, celular, Excel gerado. Falta conferir na publicação real.

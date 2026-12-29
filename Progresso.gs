@@ -53,6 +53,13 @@ function progressoKR_(kr, atual, tetoPct) {
   return { p: Math.min(real, (tetoPct || 100) / 100), real: real };
 }
 
+/** Metas parciais de todos os KRs: {kr_id: [{data_limite, valor_planejado (acumulado), tipo}]}, por data. */
+function metasPorKr_() {
+  return agrupar_(lerAba_('MetasParciais').map(m => ({
+    kr_id: String(m.kr_id), data_limite: dataStr_(m.data_limite), valor_planejado: num_(m.valor_planejado), tipo: String(m.tipo || 'acumulada')
+  })).sort((a, b) => a.data_limite.localeCompare(b.data_limite)), 'kr_id');
+}
+
 /** Erros que impedem salvar o KR (corrige o "0 de 0 = 100%"). Lista vazia = ok. */
 function errosKR_(k) {
   const e = [];
@@ -84,10 +91,11 @@ function recalcularCache_(cicloId) {
   const objs = lerAba_('Objetivos').filter(o => String(o.ciclo_id) === cicloId && !bool_(o.arquivado));
   const idsObj = {};
   objs.forEach(o => { idsObj[o.id] = true; });
-  const krs = lerAba_('KRs').map(normKR_).filter(k => idsObj[k.objetivo_id]);
+  const krs = krsAtivos_().filter(k => idsObj[k.objetivo_id]);
   const idsKr = {};
   krs.forEach(k => { idsKr[k.id] = true; });
   const checks = agrupar_(lerAba_('CheckIns').filter(c => idsKr[c.kr_id] && c.valor !== '' && c.valor !== null), 'kr_id');
+  const metas = metasPorKr_();
   const hoje = hojeStr_();
   const agora = new Date();
 
@@ -97,7 +105,7 @@ function recalcularCache_(cicloId) {
     const ult = lista[lista.length - 1];
     const atual = ult ? num_(ult.valor) : null;
     const pr = progressoKR_(k, atual, cfg.TETO_PROGRESSO);
-    const st = statusKR_(k, pr.p, ciclo, cfg, hoje, ult ? dataStr_(ult.data_referencia) : '', null);
+    const st = statusKR_(k, pr.p, ciclo, cfg, hoje, ult ? dataStr_(ult.data_referencia) : '', metas[k.id]);
     return [cicloId, k.id, k.objetivo_id, atual === null ? '' : atual, ult ? paraData_(dataStr_(ult.data_referencia)) : '',
       ult ? String(ult.perspectiva || '') : '', pr.p, pr.real, st.esperado, st.status, st.desatualizado, lista.length, agora];
   });
@@ -115,6 +123,8 @@ function recalcularCache_(cicloId) {
 /**
  * Esperado para hoje e status.
  *  - Com metas parciais vencidas: esperado = progresso da última meta parcial vencida.
+ *  - Com metas parciais, antes da primeira vencer: proporcional aos dias até ela.
+ *  - KR pausado: sem status, nunca "desatualizado" e fora da média do objetivo.
  *  - Sem metas parciais: esperado = tempo decorrido do ciclo (linear). Dia 50 de 98 → 51%.
  *  - Manter: esperado 100% (tem de estar mantendo). Entregável: 100% só no fim do ciclo.
  *  - Verde ≥ FAIXA_VERDE% do esperado, amarelo ≥ FAIXA_AMARELA%, vermelho abaixo.
@@ -124,10 +134,17 @@ function statusKR_(kr, p, ciclo, cfg, hoje, dataUltimo, metasParciais) {
   let esperado = fr;
   if (kr.finalidade === 'manter') esperado = fr > 0 ? 1 : 0;
   if (kr.finalidade === 'entregavel') esperado = fr >= 1 ? 1 : 0;
-  const vencidas = (metasParciais || []).filter(m => m.data_limite && m.data_limite <= hoje)
+  const parciais = (metasParciais || []).filter(m => m.data_limite)
     .sort((a, b) => a.data_limite.localeCompare(b.data_limite));
-  if (vencidas.length && (kr.finalidade === 'aumentar' || kr.finalidade === 'reduzir')) {
-    esperado = progressoKR_(kr, num_(vencidas[vencidas.length - 1].valor_planejado), 100).p;
+  if (parciais.length && (kr.finalidade === 'aumentar' || kr.finalidade === 'reduzir')) {
+    const vencidas = parciais.filter(m => m.data_limite <= hoje);
+    const pDe = m => progressoKR_(kr, num_(m.valor_planejado), 100).p;
+    if (vencidas.length) esperado = pDe(vencidas[vencidas.length - 1]);
+    else {
+      // Antes da 1ª parcial vencer: caminha do início do ciclo até ela, proporcional aos dias
+      const i = diaNum_(ciclo.data_inicio), d = diaNum_(parciais[0].data_limite), h = diaNum_(hoje);
+      esperado = d > i ? pDe(parciais[0]) * Math.max(0, Math.min(1, (h - i) / (d - i))) : 0;
+    }
   }
   let status;
   if (kr.finalidade === 'entregavel') status = p >= 1 ? 'verde' : (esperado >= 1 ? 'vermelho' : 'neutro');
@@ -143,6 +160,7 @@ function statusKR_(kr, p, ciclo, cfg, hoje, dataUltimo, metasParciais) {
     const ref = dataUltimo ? diaNum_(dataUltimo) : diaNum_(ciclo.data_inicio);
     desatualizado = ref !== null && (h - ref) > cfg.DIAS_DESATUALIZADO;
   }
+  if (kr.pausado) return { esperado: esperado, status: 'neutro', desatualizado: false };
   return { esperado: esperado, status: status, desatualizado: desatualizado };
 }
 
@@ -164,9 +182,7 @@ function progressoDoCiclo_(ciclo, krs, cfg, hoje) {
   }
   const porKr = {};
   cache.forEach(c => { porKr[c.kr_id] = c; });
-  const metas = agrupar_(lerAba_('MetasParciais').map(m => ({
-    kr_id: String(m.kr_id), data_limite: dataStr_(m.data_limite), valor_planejado: m.valor_planejado
-  })), 'kr_id');
+  const metas = metasPorKr_();
 
   const out = {};
   krs.forEach(k => {

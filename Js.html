@@ -174,7 +174,7 @@ function indexar() {
   d.times.forEach(function (t) { IX.times[t.id] = t; });
   d.colaboradores.forEach(function (c) { IX.colab[c.email] = c; });
   d.objetivos.forEach(function (o) { IX.obj[o.id] = o; IX.krsPorObj[o.id] = []; });
-  d.krs.slice().sort(function (a, b) { return a.ordem - b.ordem; }).forEach(function (k) {
+  d.krs.slice().sort(function (a, b) { return a.posicao - b.posicao; }).forEach(function (k) {
     IX.kr[k.id] = k;
     if (IX.krsPorObj[k.objetivo_id]) IX.krsPorObj[k.objetivo_id].push(k);
   });
@@ -182,7 +182,7 @@ function indexar() {
 
   // Objetivo = média simples dos KRs (cada KR já vem com teto aplicado)
   d.objetivos.forEach(function (o) {
-    var krs = IX.krsPorObj[o.id];
+    var krs = IX.krsPorObj[o.id].filter(function (k) { return !k.pausado; });   // pausado fica fora da conta
     if (!krs.length) { IX.objProg[o.id] = { p: null, esp: null, status: 'neutro' }; return; }
     var p = media(krs.map(function (k) { return (IX.prog[k.id] || {}).p || 0; }));
     var esp = media(krs.map(function (k) { return (IX.prog[k.id] || {}).esperado; }));
@@ -199,10 +199,11 @@ function indexar() {
 
 function objetivosDoTime(timeId) {
   var tid = String(timeId).toLowerCase();
-  return S.d.objetivos.filter(function (o) {
-    if (o.nivel !== 'individuo' && o.time_id === timeId) return true;
-    return (IX.krsPorObj[o.id] || []).some(function (k) { return (IX.contrib[k.id] || []).indexOf(tid) >= 0; });
-  });
+  var ehDele = function (o) { return o.nivel !== 'individuo' && o.time_id === timeId; };
+  // primeiro os do próprio time (na ordem escolhida), depois aqueles em que só contribui
+  return S.d.objetivos.filter(ehDele).concat(S.d.objetivos.filter(function (o) {
+    return !ehDele(o) && (IX.krsPorObj[o.id] || []).some(function (k) { return (IX.contrib[k.id] || []).indexOf(tid) >= 0; });
+  }));
 }
 function objetivosDaPessoa(email) {
   return S.d.objetivos.filter(function (o) {
@@ -303,20 +304,45 @@ function valoresKR(k, pr) {
   return '<b>' + fmtVal(atual, k.unidade_medida) + '</b> de ' + meta;
 }
 
-function htmlKR(k) {
+function podeMetas(k) {
+  return k.pode_editar && (k.finalidade === 'aumentar' || k.finalidade === 'reduzir') && k.valor_inicial !== null && k.meta !== null;
+}
+// Menu ⋯ do KR. mover = mostra subir/descer (só com a lista completa, sem filtro)
+function menuKR(k, mover) {
+  if (!k.pode_editar) return '';
+  var id = jsq(k.id), irmaos = IX.krsPorObj[k.objetivo_id] || [], i = irmaos.indexOf(k);
+  var item = function (ic, tx, js, cls) { return '<button type="button"' + (cls ? ' class="' + cls + '"' : '') + ' onclick="fecharMenus();' + js + '">' + ic + ' ' + tx + '</button>'; };
+  return '<div class="kebab-wrap" onclick="event.stopPropagation()"><button type="button" class="kebab" title="Mais ações" onclick="toggleMenu(event)">⋯</button><div class="menu-pop">' +
+    item('✏️', 'Editar', 'abrirFormKR(' + id + ')') +
+    (podeMetas(k) ? item('📐', 'Metas parciais', 'abrirMetas(' + id + ')') : '') +
+    (mover && i > 0 ? item('⬆️', 'Mover para cima', 'mover(\'moverKR\',' + id + ',\'cima\')') : '') +
+    (mover && i < irmaos.length - 1 ? item('⬇️', 'Mover para baixo', 'mover(\'moverKR\',' + id + ',\'baixo\')') : '') +
+    (k.pausado ? item('▶️', 'Retomar', 'pausarKR(' + id + ',false)') : item('⏸️', 'Pausar', 'pausarKR(' + id + ',true)')) +
+    '<hr>' + item('🗑️', 'Apagar', 'apagarKR(' + id + ')', 'perigo') + '</div></div>';
+}
+function mover(fn, id, dir) { gravar(fn, id, dir).then(nada, nada); }
+function pausarKR(id, pausar) {
+  if (!pausar) { gravar('pausarKR', id, false).then(function () { if (S.drawerKr === id) carregarDetalhe(id); }, nada); return; }
+  confirmar({ titulo: 'Pausar KR?', texto: '"' + IX.kr[id].titulo + '" sai do cálculo do objetivo e não aceita check-in até ser retomado. O histórico continua.', ok: 'Pausar' }).then(function (r) {
+    if (r) gravar('pausarKR', id, true).then(function () { if (S.drawerKr === id) carregarDetalhe(id); }, nada);
+  });
+}
+
+function htmlKR(k, mover) {
   var pr = IX.prog[k.id] || {};
   var ps = PERSP[pr.perspectiva] || PERSP.nenhuma;
   var esp = (k.finalidade === 'aumentar' || k.finalidade === 'reduzir') ? pr.esperado : null;
-  return '<div class="kr-row" onclick="abrirKR(' + jsq(k.id) + ')">' +
+  return '<div class="kr-row' + (k.pausado ? ' pausado' : '') + '" onclick="abrirKR(' + jsq(k.id) + ')">' +
     '<div class="kr-persp" title="Perspectiva: ' + esc(ps.tx) + '">' + ps.ic + '</div>' +
     '<div><div class="kr-title">' + esc(k.titulo) + '</div><div class="kr-sub">' +
       '<span>👤 ' + esc(nomeDe(k.responsavel_email)) + '</span><span>' + textoAtualizado(pr) + '</span>' +
+      (k.pausado ? '<span class="chip" title="Fora do cálculo do objetivo">⏸ Pausado</span>' : '') +
       (pr.desatualizado ? '<span class="chip desat">desatualizado</span>' : '') + chipStatus(pr.status) +
     '</div></div>' +
     '<div class="kr-vals">' + valoresKR(k, pr) + '</div>' +
     '<div class="kr-prog">' + barra(pr.p, pr.status, esp) + '<span class="pct" title="' +
       (pr.real > pr.p ? 'Valor real ' + fmtPct(pr.real) + ' (no cálculo conta até o teto de ' + S.d.config.teto + '%)' : '') + '">' + fmtPct(pr.real) + '</span></div>' +
-    '<div class="kr-acts">' + (k.pode_checkin ? '<button type="button" class="btn-sm" onclick="event.stopPropagation();abrirCheckin(' + jsq(k.id) + ')">Atualizar</button>' : '') + '</div>' +
+    '<div class="kr-acts">' + (k.pode_checkin ? '<button type="button" class="btn-sm" onclick="event.stopPropagation();abrirCheckin(' + jsq(k.id) + ')">Atualizar</button>' : '') + menuKR(k, mover) + '</div>' +
   '</div>';
 }
 
@@ -324,6 +350,7 @@ function krsFiltrados(o, filtro) {
   var krs = IX.krsPorObj[o.id] || [];
   if (!filtro || filtro === 'todos') return krs;
   return krs.filter(function (k) {
+    if (k.pausado && filtro !== 'parciais') return false;
     var pr = IX.prog[k.id] || {};
     if (filtro === 'off') return pr.status === 'vermelho' || pr.status === 'amarelo';
     if (filtro === 'desat') return pr.desatualizado;
@@ -350,18 +377,24 @@ function htmlObjetivo(o, filtro) {
   var id = jsq(o.id);
   if (o.pode_editar) itens.push('<button type="button" onclick="fecharMenus();abrirWizardObjetivo(' + id + ')">✏️ Editar</button>');
   if (o.pode_editar) itens.push('<button type="button" onclick="fecharMenus();abrirFormKR(null,' + id + ')">➕ Adicionar KR</button>');
-  if (o.pode_editar) itens.push('<button type="button" onclick="fecharMenus();duplicarObjetivo(' + id + ')">📄 Duplicar</button>');
+  if (o.pode_duplicar && (cicloAberto() || ciclosAbertos().length)) itens.push('<button type="button" onclick="fecharMenus();duplicarObjetivo(' + id + ')">📄 Duplicar</button>');
   if (o.pode_replicar && o.nivel === 'time') itens.push('<button type="button" onclick="fecharMenus();abrirReplicar({objetivo:' + id + '})">🧬 Replicar para unidades</button>');
+  // Reordenar: na aba Unidades, sem filtro, entre os objetivos do mesmo time e nível
+  if (o.pode_mover && S.aba === 'unidades' && filtro === 'todos' && (o.time_id || 'empresa') === S.timeSel) {
+    var irm = S.d.objetivos.filter(function (x) { return x.nivel === o.nivel && x.time_id === o.time_id; }), pos = irm.indexOf(o);
+    if (pos > 0) itens.push('<button type="button" onclick="fecharMenus();mover(\'moverObjetivo\',' + id + ',\'cima\')">⬆️ Mover para cima</button>');
+    if (pos < irm.length - 1) itens.push('<button type="button" onclick="fecharMenus();mover(\'moverObjetivo\',' + id + ',\'baixo\')">⬇️ Mover para baixo</button>');
+  }
   if (o.pode_travar) itens.push('<button type="button" onclick="fecharMenus();travarObjetivo(' + id + ',' + (!o.travado) + ')">' + (o.travado ? '🔓 Destravar' : '🔒 Travar') + '</button>');
   if (o.pode_apagar) itens.push('<hr><button type="button" class="perigo" onclick="fecharMenus();apagarObjetivo(' + id + ')">🗑️ Apagar</button>');
-  var menu = itens.length ? '<div class="kebab-wrap"><button type="button" class="kebab" title="Mais ações" onclick="toggleMenu(event,\'m-' + esc(o.id) + '\')">⋯</button>' +
-    '<div class="menu-pop" id="m-' + esc(o.id) + '">' + itens.join('') + '</div></div>' : '<div></div>';
+  var menu = itens.length ? '<div class="kebab-wrap"><button type="button" class="kebab" title="Mais ações" onclick="toggleMenu(event)">⋯</button>' +
+    '<div class="menu-pop">' + itens.join('') + '</div></div>' : '<div></div>';
   return '<div class="card obj-card" id="obj-' + esc(o.id) + '">' +
     '<div class="obj-head"><div><div class="obj-title">' + (o.nivel === 'empresa' ? '🏢 ' : '🎯 ') + esc(o.titulo) + '</div>' +
       '<div class="obj-meta">' + meta + '</div></div>' +
       '<div class="obj-prog">' + barra(pr.p, pr.status, pr.esp, true) + '<span class="pct">' + fmtPct(pr.p) + '</span></div>' + menu +
     '</div>' +
-    '<div class="kr-list">' + (krs.length ? krs.map(htmlKR).join('') :
+    '<div class="kr-list">' + (krs.length ? krs.map(function (k) { return htmlKR(k, !filtro || filtro === 'todos'); }).join('') :
       '<div class="sem-kr">Nenhum KR ainda' + (o.pode_editar ? ' — use "Adicionar KR".' : '.') + '</div>') + '</div>' +
     (o.pode_editar && (!filtro || filtro === 'todos') ? '<div class="add-kr"><button type="button" class="btn-link" onclick="abrirFormKR(null,' + id + ')">＋ Adicionar KR</button></div>' : '') +
   '</div>';
@@ -527,6 +560,7 @@ function renderPainelTime() {
       esc([t.tipo === 'area' ? 'Área' : 'Unidade', t.regional, t.lider_email ? 'Líder: ' + nomeDe(t.lider_email) : ''].filter(Boolean).join(' · ')) + '</div></div>' +
       '<div class="painel-prog">' + barra(tp.p, tp.status, tp.esp, true) + '<span class="pct">' + fmtPct(tp.p) + '</span></div>' +
       '<div class="acoes">' +
+        (objs.length + indiv.length && (ehAdmin() || u.timesGestor.indexOf(t.id) >= 0) ? '<button type="button" class="export-csv-btn" onclick="abrirExportar(' + jsq(S.d.ciclo.id) + ',' + jsq(t.id) + ')">⬇️ Exportar</button>' : '') +
         (ehGestor() && cicloAberto() ? '<button type="button" class="export-csv-btn" onclick="abrirReplicar()">🧬 Replicar para unidades</button>' : '') +
         (podeCriar ? '<button type="button" class="save-btn" onclick="abrirWizardObjetivo(null,{time_id:' + jsq(t.id) + '})">＋ Objetivo</button>' : '') +
       '</div></div>' +
@@ -580,6 +614,8 @@ function renderDrawer() {
 
   var acoes = (k.pode_checkin ? '<button type="button" class="save-btn" onclick="abrirCheckin(' + jsq(k.id) + ')">Atualizar indicador</button>' : '') +
     (k.pode_editar ? '<button type="button" class="btn-ghost" onclick="abrirFormKR(' + jsq(k.id) + ')">✏️ Editar KR</button>' +
+      (podeMetas(k) ? '<button type="button" class="btn-ghost" onclick="abrirMetas(' + jsq(k.id) + ')">📐 Metas parciais</button>' : '') +
+      '<button type="button" class="btn-ghost" onclick="pausarKR(' + jsq(k.id) + ',' + !k.pausado + ')">' + (k.pausado ? '▶️ Retomar' : '⏸️ Pausar') + '</button>' +
       '<button type="button" class="btn-ghost" onclick="apagarKR(' + jsq(k.id) + ')">🗑️ Apagar</button>' : '');
 
   var tab = S.drTab;
@@ -590,13 +626,14 @@ function renderDrawer() {
   $('drawer').innerHTML =
     '<div class="dr-head"><div class="t"><div class="obj">' + (o ? '🎯 ' + esc(o.titulo) + (o.time_id ? ' · ' + esc(nomeTime(o.time_id)) : '') : '') + '</div>' +
       '<h3>' + esc(k.titulo) + '</h3>' +
-      '<div style="margin-top:8px;display:flex;gap:6px;flex-wrap:wrap">' + chipStatus(pr.status) + (pr.desatualizado ? '<span class="chip desat">desatualizado</span>' : '') +
+      '<div style="margin-top:8px;display:flex;gap:6px;flex-wrap:wrap">' + (k.pausado ? '<span class="chip">⏸ Pausado</span>' : '') + chipStatus(pr.status) + (pr.desatualizado ? '<span class="chip desat">desatualizado</span>' : '') +
         '<span class="chip">' + FIN[k.finalidade].ic + ' ' + FIN[k.finalidade].tx + '</span></div></div>' +
       '<button type="button" class="x" onclick="fecharDrawer()" title="Fechar">✕</button></div>' +
     '<div class="dr-body">' +
       '<div class="dr-nums">' + nums + '</div>' +
       (acoes ? '<div class="dr-acoes">' + acoes + '</div>' : '') +
       (k.finalidade !== 'entregavel' ? '<div class="chart-box"><canvas id="grafKR"></canvas></div>' : '') +
+      htmlParciais(k) +
       '<div class="dr-tabs seg"><button type="button" class="' + (tab !== 'info' ? 'on' : '') + '" onclick="S.drTab=\'atividades\';renderDrawer()">Atividades</button>' +
         '<button type="button" class="' + (tab === 'info' ? 'on' : '') + '" onclick="S.drTab=\'info\';renderDrawer()">Mais informações</button></div>' +
       '<div class="card card-b">' + conteudo + '</div>' +
@@ -623,10 +660,28 @@ function valorPlanejadoEm(k, data) {
   }
   return pts[pts.length - 1].y;
 }
+// Quadro planejado x realizado de cada meta parcial. Realizado = último check-in até a data.
+function htmlParciais(k) {
+  var metas = S.d.metas[k.id] || [];
+  if (!metas.length || (k.finalidade !== 'aumentar' && k.finalidade !== 'reduzir')) return '';
+  var checks = S.detalhe && S.detalhe.krId === k.id ? S.detalhe.checkins.filter(function (c) { return c.valor !== null; })
+    .sort(function (a, b) { return (a.data + a.criado_em).localeCompare(b.data + b.criado_em); }) : null;
+  return '<div class="card card-b" style="margin-bottom:14px"><div class="card-t" style="margin-bottom:8px">📐 Metas parciais</div><div class="hist-section"><table class="hist-table adm-table"><thead><tr><th>Até</th><th class="c">Planejado</th><th class="c">Realizado</th><th class="c">% do planejado</th></tr></thead><tbody>' +
+    metas.map(function (m) {
+      var real = '…', pct = '…';
+      if (m.data > S.d.hoje) { real = 'a vencer'; pct = '-'; }
+      else if (checks) {
+        var ate = checks.filter(function (c) { return c.data <= m.data; }), v = ate.length ? ate[ate.length - 1].valor : null;
+        real = v === null ? 'sem check-in' : fmtVal(v, k.unidade_medida);
+        pct = v === null || m.valor === k.valor_inicial ? '-' : fmtPct((v - k.valor_inicial) / (m.valor - k.valor_inicial));
+      }
+      return '<tr><td>' + fmtData(m.data) + '</td><td class="c">' + esc(fmtVal(m.valor, k.unidade_medida)) + '</td><td class="c">' + esc(real) + '</td><td class="c"><b>' + pct + '</b></td></tr>';
+    }).join('') + '</tbody></table></div><div class="hint">% do caminho entre o valor inicial e o planejado até a data.</div></div>';
+}
 function pontosPlanejados(k) {
   var c = S.d.ciclo, i = diaNum(c.data_inicio), f = diaNum(c.data_fim);
   var pts = [{ x: 0, y: k.valor_inicial }];
-  var metas = (S.detalhe && S.detalhe.krId === k.id) ? S.detalhe.metas : [];
+  var metas = S.d.metas[k.id] || [];
   metas.forEach(function (m) { if (m.valor !== null) pts.push({ x: diaNum(m.data) - i, y: m.valor }); });
   if (!pts.length || pts[pts.length - 1].x < f - i) pts.push({ x: f - i, y: k.meta });
   return pts;
@@ -649,6 +704,7 @@ function htmlInfoKR(k, o) {
   return '<dl class="info-lista">' + linhas.map(function (l) { return '<dt>' + esc(l[0]) + '</dt><dd>' + esc(l[1]) + '</dd>'; }).join('') + '</dl>';
 }
 
+var ACAO_TX = { criar: 'criou o KR', pausar: 'pausou o KR', retomar: 'retomou o KR', metas_parciais: 'planejou as metas parciais', remover_metas_parciais: 'removeu as metas parciais' };
 function htmlFeed(k) {
   var coment = cicloAberto() ? '<div class="coment-box"><textarea class="inp" id="novoComent" placeholder="Escreva um comentário…"></textarea>' +
     '<button type="button" class="btn-sm" onclick="enviarComentario()">Enviar</button></div>' : '';
@@ -664,7 +720,7 @@ function htmlFeed(k) {
       (ps && c.valor !== null && c.perspectiva !== 'nenhuma' ? '<br>' + ps.ic + ' ' + esc(ps.tx) : ''), coment: c.comentario });
   });
   S.detalhe.edicoes.forEach(function (e) {
-    var tx = e.acao === 'criar' ? 'criou o KR' : (e.mudancas.length ? 'editou: ' + e.mudancas.map(function (m) {
+    var tx = ACAO_TX[e.acao] || (e.mudancas.length ? 'editou: ' + e.mudancas.map(function (m) {
       return '<b>' + esc(m.campo.replace(/_/g, ' ')) + '</b> ' + esc(m.de === null || m.de === undefined || m.de === '' ? '—' : m.de) + ' → ' + esc(m.para === null || m.para === undefined || m.para === '' ? '—' : m.para);
     }).join(' · ') : 'editou o KR');
     itens.push({ quando: e.quando, autor: e.autor, html: tx, coment: '' });
@@ -774,8 +830,8 @@ function abrirCheckin(id) {
     '<button type="button" class="save-btn" onclick="salvarCheckin()">Salvar check-in</button></div>');
   var v = $('ckValor'); if (v) v.focus();
 }
-function optHtml(grupo, valor, ic, tx, sub, on) {
-  return '<button type="button" class="opt' + (on ? ' on' : '') + '" data-v="' + esc(JSON.stringify(valor)) + '" onclick="escolherOpt(this,\'' + grupo + '\')">' +
+function optHtml(grupo, valor, ic, tx, sub, on, dis) {
+  return '<button type="button" class="opt' + (on ? ' on' : '') + '"' + (dis ? ' disabled' : '') + ' data-v="' + esc(JSON.stringify(valor)) + '" onclick="escolherOpt(this,\'' + grupo + '\')">' +
     '<span class="ic">' + ic + '</span>' + esc(tx) + (sub ? '<small>' + esc(sub) + '</small>' : '') + '</button>';
 }
 // Opção de grupo (botões): guarda o valor no estado do formulário aberto
@@ -854,14 +910,14 @@ function renderWizard() {
   var corpo = '';
   if (w.passo === 1) {
     var niveis = [['time', '👥', 'Time', 'unidade ou área'], ['individuo', '🙋', 'Individual', 'uma pessoa']];
-    if (ehAdmin()) niveis.unshift(['empresa', '🏢', 'Empresa', 'toda a rede']);
+    if (ehAdmin() || d.nivel === 'empresa') niveis.unshift(['empresa', '🏢', 'Empresa', 'toda a rede']);
     var times = timesQuePossoUsar(d.nivel);
     corpo = '<div class="field"><label class="lbl">Tipo</label><div class="opts c2">' +
-        optHtml('wzTipo', 'resultado', '🎯', 'Resultado', 'chegar a um número', d.tipo === 'resultado') +
-        optHtml('wzTipo', 'projeto', '🧩', 'Projeto', 'entregar algo', d.tipo === 'projeto') + '</div></div>' +
+        optHtml('wzTipo', 'resultado', '🎯', 'Resultado', 'chegar a um número', d.tipo === 'resultado', !!w.id) +
+        optHtml('wzTipo', 'projeto', '🧩', 'Projeto', 'entregar algo', d.tipo === 'projeto', !!w.id) + '</div></div>' +
       '<div class="field"><label class="lbl">Título do objetivo</label><input class="inp" id="wzTitulo" maxlength="300" value="' + esc(d.titulo) + '" oninput="S.wz.d.titulo=this.value" placeholder="Ex.: Ser a escola que nenhum aluno quer deixar"></div>' +
       '<div class="field"><label class="lbl">Nível</label><div class="opts ' + (niveis.length === 3 ? 'c3' : 'c2') + '">' +
-        niveis.map(function (n) { return optHtml('wzNivel', n[0], n[1], n[2], n[3], d.nivel === n[0]); }).join('') + '</div></div>' +
+        niveis.map(function (n) { return optHtml('wzNivel', n[0], n[1], n[2], n[3], d.nivel === n[0], !!w.id); }).join('') + '</div>' + (w.id ? '<div class="hint">Tipo e nível não mudam depois de criado.</div>' : '') + '</div>' +
       (d.nivel !== 'empresa' ? '<div class="field"><label class="lbl">Time</label><select class="inp" onchange="S.wz.d.time_id=this.value">' +
         (times.length ? times.map(function (t) { return '<option value="' + esc(t.id) + '"' + (t.id === d.time_id ? ' selected' : '') + '>' + esc(t.nome) + '</option>'; }).join('') : '<option value="">Nenhum time disponível para você</option>') +
         '</select></div>' : '') +
@@ -944,10 +1000,17 @@ function salvarWizard() {
     }, nada);
   });
 }
+function ciclosAbertos() { return S.d.ciclos.filter(function (c) { return c.status !== 'encerrado'; }); }
 function duplicarObjetivo(id) {
-  confirmar({ titulo: 'Duplicar objetivo', texto: 'Cria uma cópia com os mesmos KRs (sem check-ins).', ok: 'Duplicar' }).then(function (r) {
-    if (r) gravar('duplicarObjetivo', id).then(function () { toast('Cópia criada.'); }, nada);
-  });
+  var o = IX.obj[id], abertos = ciclosAbertos();
+  // Ciclo aberto na tela: sugere ele mesmo. Encerrado: sugere o atual.
+  var padrao = cicloAberto() ? S.d.ciclo.id : (abertos.filter(function (c) { return c.atual; })[0] || abertos[0]).id;
+  abrirModal('<div class="modal-title">Duplicar objetivo</div><div class="modal-sub">' + esc(o.titulo) + '</div>' +
+    '<div class="field"><label class="lbl">Ciclo de destino</label><select class="inp" id="dupCiclo">' + abertos.map(function (c) {
+      return '<option value="' + esc(c.id) + '"' + (c.id === padrao ? ' selected' : '') + '>' + esc(c.nome) + (c.id === S.d.ciclo.id ? ' (este ciclo)' : '') + '</option>'; }).join('') + '</select>' +
+    '<div class="hint">Copia objetivo, KRs e contribuintes, com progresso zerado. Para outro ciclo, o alinhamento e as metas parciais não vão junto: revise também valor inicial e meta.</div></div>' +
+    '<div class="modal-actions"><button type="button" class="btn-ghost" onclick="fecharModal()">Cancelar</button>' +
+    '<button type="button" class="save-btn" onclick="gravar(\'duplicarObjetivo\',' + jsq(id) + ',$(\'dupCiclo\').value).then(fecharModal,nada)">Duplicar</button></div>');
 }
 function travarObjetivo(id, travar) {
   gravar('travarObjetivo', id, travar).then(function () { toast(travar ? 'Objetivo travado: só admin edita; check-in continua.' : 'Objetivo destravado.'); }, nada);
@@ -956,6 +1019,170 @@ function apagarObjetivo(id) {
   var o = IX.obj[id];
   confirmar({ titulo: 'Apagar objetivo?', texto: '"' + o.titulo + '" e seus KRs. Se já houver check-ins, o objetivo é arquivado (o histórico continua na planilha).', ok: 'Apagar', perigo: true })
     .then(function (r) { if (r) gravar('apagarObjetivo', id).then(nada, nada); });
+}
+
+/* ═════════════════════════ METAS PARCIAIS ═════════════════════════
+   S.mp.linhas = [{data, v}] com v no texto digitado. O servidor guarda sempre o acumulado
+   (valor do indicador na data); "incremental" é só o jeito de digitar.
+   Em KR de reduzir, o incremento é quanto o valor CAI no período. */
+function arred(n) { return Math.round(n * 1e4) / 1e4; }
+function abrirMetas(id) {
+  var k = IX.kr[id], metas = S.d.metas[id] || [];
+  S.mp = { k: k, tipo: 'acumulada', tinha: metas.length > 0, propagar: false, linhas: metas.map(function (m) { return { data: m.data, v: numInput(m.valor) }; }) };
+  var meses = fimDosMeses().join();
+  S.mp.intervalo = !metas.length || metas.map(function (m) { return m.data; }).join() === meses ? 'mensal' : 'custom';
+  if (!metas.length) { mpMeses(); mpDistribuir(); }
+  if (metas.length && metas[0].tipo === 'incremental') mpTrocarTipo('incremental');
+  renderMetas();
+}
+// Fim de cada mês do ciclo; o último período termina no fim do ciclo
+function fimDosMeses() {
+  var c = S.d.ciclo, m = /^(\d{4})-(\d{2})/.exec(c.data_inicio), out = [];
+  for (var a = +m[1], me = +m[2]; ; me++) {
+    var d = new Date(Date.UTC(a, me, 0)).toISOString().slice(0, 10);
+    if (d >= c.data_fim) { out.push(c.data_fim); return out; }
+    if (d > c.data_inicio) out.push(d);
+  }
+}
+function mpMeses() { S.mp.linhas = fimDosMeses().map(function (d) { return { data: d, v: '' }; }); }
+function mpSinal() { return S.mp.k.finalidade === 'reduzir' ? -1 : 1; }
+// Valores acumulados (null onde não dá para calcular)
+function mpAcumulados() {
+  var ant = S.mp.k.valor_inicial;
+  return S.mp.linhas.map(function (l) {
+    var v = parseNum(l.v);
+    if (S.mp.tipo === 'acumulada') return v;
+    ant = v === null || ant === null ? null : arred(ant + mpSinal() * v);
+    return ant;
+  });
+}
+function mpPreencher(acum) {
+  var ant = S.mp.k.valor_inicial;
+  S.mp.linhas.forEach(function (l, i) {
+    var a = acum[i];
+    l.v = a === null || (S.mp.tipo === 'incremental' && ant === null) ? '' : numInput(S.mp.tipo === 'acumulada' ? a : arred(mpSinal() * (a - ant)));
+    ant = a;
+  });
+}
+function mpTrocarTipo(t) { var a = mpAcumulados(); S.mp.tipo = t; mpPreencher(a); }
+function mpDistribuir() {
+  var k = S.mp.k, n = S.mp.linhas.length;
+  mpPreencher(S.mp.linhas.map(function (l, i) { return i === n - 1 ? k.meta : Math.round((k.valor_inicial + (k.meta - k.valor_inicial) * (i + 1) / n) * 100) / 100; }));
+}
+function mpIntervalo(v) {
+  S.mp.intervalo = v;
+  if (v === 'mensal') { mpMeses(); mpDistribuir(); }
+  renderMetas();
+}
+function mpAdd() { S.mp.linhas.push({ data: '', v: '' }); renderMetas(); }
+function mpTirar(i) { var a = mpAcumulados(); S.mp.linhas.splice(i, 1); a.splice(i, 1); mpPreencher(a); renderMetas(); }
+function mpErros() {
+  var c = S.d.ciclo, k = S.mp.k, a = mpAcumulados(), ls = S.mp.linhas;
+  if (!ls.length) return 'Inclua pelo menos uma data, ou use "Remover plano".';
+  for (var i = 0; i < ls.length; i++) {
+    if (!ls[i].data || a[i] === null) return 'Preencha data e valor de todas as linhas.';
+    if (ls[i].data <= c.data_inicio || ls[i].data > c.data_fim) return 'As datas precisam ficar dentro do ciclo (' + fmtData(c.data_inicio) + ' a ' + fmtData(c.data_fim) + ').';
+    if (i && ls[i].data <= ls[i - 1].data) return 'As datas precisam estar em ordem, sem repetir.';
+  }
+  if (ls[ls.length - 1].data === c.data_fim && Math.abs(a[a.length - 1] - k.meta) > 0.005) {
+    return 'No fim do ciclo o acumulado precisa ser igual à meta (' + fmtVal(k.meta, k.unidade_medida) + '). Está em ' + fmtVal(a[a.length - 1], k.unidade_medida) + '.';
+  }
+  return '';
+}
+function mpDigitou(i, el) {
+  S.mp.linhas[i].v = el.value;
+  mpAcumulados().forEach(function (v, n) { $('mpA' + n).textContent = fmtVal(v, S.mp.k.unidade_medida); });
+}
+function renderMetas() {
+  var m = S.mp, k = m.k, c = S.d.ciclo, o = IX.obj[k.objetivo_id], inc = m.tipo === 'incremental', custom = m.intervalo === 'custom';
+  var seg = function (ops, atual, fn) {
+    return '<div class="seg">' + ops.map(function (x) { return '<button type="button" class="' + (atual === x[0] ? 'on' : '') + '" onclick="' + fn + '(\'' + x[0] + '\')">' + x[1] + '</button>'; }).join('') + '</div>';
+  };
+  var ac = mpAcumulados();
+  abrirModal('<div class="modal-title">Planejar metas parciais</div><div class="modal-sub">' + esc(k.titulo) + ' · de ' + esc(fmtVal(k.valor_inicial, k.unidade_medida)) + ' para ' + esc(fmtVal(k.meta, k.unidade_medida)) + '</div>' +
+    '<div class="field row2"><div><label class="lbl">Intervalo</label>' + seg([['mensal', 'Mensal'], ['custom', 'Datas livres']], m.intervalo, 'mpIntervalo') + '</div>' +
+      '<div><label class="lbl">Digitar como</label>' + seg([['acumulada', 'Acumulado'], ['incremental', 'Incremento']], m.tipo, 'mpTipo') + '</div></div>' +
+    '<div class="hint">' + (inc ? 'Quanto o indicador ' + (k.finalidade === 'reduzir' ? 'cai' : 'sobe') + ' em cada período.' : 'Valor que o indicador precisa ter em cada data.') + '</div>' +
+    '<div class="field hist-section"><table class="hist-table adm-table"><thead><tr><th>Até</th><th>' + (inc ? 'Incremento' : 'Valor') + (k.unidade_medida ? ' (' + esc(k.unidade_medida) + ')' : '') + '</th><th class="c">Acumulado</th>' + (custom ? '<th></th>' : '') + '</tr></thead><tbody>' +
+    m.linhas.map(function (l, i) {
+      return '<tr><td>' + (custom ? '<input class="inp" type="date" min="' + c.data_inicio + '" max="' + c.data_fim + '" value="' + esc(l.data) + '" onchange="S.mp.linhas[' + i + '].data=this.value">' : fmtData(l.data)) + '</td>' +
+        '<td><input class="inp" inputmode="decimal" value="' + esc(l.v) + '" oninput="mpDigitou(' + i + ',this)"></td><td class="c" id="mpA' + i + '">' + esc(fmtVal(ac[i], k.unidade_medida)) + '</td>' +
+        (custom ? '<td class="c"><button type="button" class="btn-sm ghost" title="Tirar" onclick="mpTirar(' + i + ')">✕</button></td>' : '') + '</tr>';
+    }).join('') + '</tbody></table></div>' +
+    (custom ? '<button type="button" class="btn-link" onclick="mpAdd()">＋ Acrescentar data</button> &nbsp; ' : '') +
+    '<button type="button" class="btn-link" onclick="mpDistribuir();renderMetas()">Distribuir por igual</button>' +
+    (k.replicacao_id && o.copias > 1 ? '<div class="field"><label class="check-line"><input type="checkbox"' + (m.propagar ? ' checked' : '') + ' onchange="S.mp.propagar=this.checked"> 🧬 Aplicar a mesma curva nas outras unidades do lote</label>' +
+      '<div class="hint">Cada unidade usa o próprio valor inicial e a própria meta. Substitui as metas parciais que já existirem lá.</div></div>' : '') +
+    '<div id="mpErr"></div><div class="modal-actions">' +
+    (m.tinha ? '<button type="button" class="btn-ghost" style="margin-right:auto" onclick="removerMetas()">Remover plano</button>' : '') +
+    '<button type="button" class="btn-ghost" onclick="fecharModal()">Cancelar</button><button type="button" class="save-btn" onclick="salvarMetas()">Salvar metas parciais</button></div>', 'largo');
+}
+function mpTipo(t) { if (t !== S.mp.tipo) mpTrocarTipo(t); renderMetas(); }
+function gravarMetas(lista) {
+  var m = S.mp;
+  gravar('salvarMetasParciais', m.k.id, m.tipo, lista, { propagar: m.propagar }).then(function () {
+    fecharModal();
+    if (S.drawerKr === m.k.id) carregarDetalhe(m.k.id);
+  }, nada);
+}
+function salvarMetas() {
+  var e = mpErros();
+  if (e) { $('mpErr').innerHTML = '<div class="err-box">' + esc(e) + '</div>'; return; }
+  var a = mpAcumulados();
+  gravarMetas(S.mp.linhas.map(function (l, i) { return { data: l.data, valor: a[i] }; }));
+}
+function removerMetas() {
+  confirmar({ titulo: 'Remover metas parciais?', texto: 'O esperado volta a ser proporcional ao tempo do ciclo' + (S.mp.propagar ? ', neste KR e nas outras unidades do lote.' : '.'), ok: 'Remover', perigo: true })
+    .then(function (r) { if (r) gravarMetas([]); });
+}
+
+/* ═════════════════════════ EXPORTAR (.xlsx) ═════════════════════════ */
+function abrirExportar(cicloId, timeId) {
+  var c = S.d.ciclos.filter(function (x) { return x.id === cicloId; })[0];
+  var ck = function (id, tx) { return '<label class="check-line"><input type="checkbox" id="' + id + '" checked> ' + tx + '</label>'; };
+  abrirModal('<div class="modal-title">Exportar relatório</div><div class="modal-sub">' + esc(c.nome) + (timeId ? ' · ' + esc(nomeTime(timeId)) : '') + '</div>' +
+    '<div class="field"><label class="lbl">Níveis</label>' + (timeId ? '' : ck('exEmpresa', 'Empresa')) + ck('exTime', 'Times') + ck('exIndividuo', 'Individuais') + '</div>' +
+    '<div class="field"><label class="lbl">Além de objetivos e KRs</label>' + ck('exChecks', 'Check-ins e comentários') + ck('exMetas', 'Metas parciais') + '</div>' +
+    '<div class="modal-actions"><button type="button" class="btn-ghost" onclick="fecharModal()">Cancelar</button><button type="button" class="save-btn" onclick="exportar(' + jsq(cicloId) + ',' + jsq(timeId || '') + ')">Baixar Excel</button></div>');
+}
+function exportar(cicloId, timeId) {
+  var on = function (id) { return $(id) && $(id).checked; };
+  var niveis = [['exEmpresa', 'empresa'], ['exTime', 'time'], ['exIndividuo', 'individuo']].filter(function (n) { return on(n[0]); }).map(function (n) { return n[1]; });
+  if (!niveis.length) { toast('Marque pelo menos um nível.', true); return; }
+  busy(true);
+  Promise.all([api('exportarCiclo', cicloId, { time_id: timeId, niveis: niveis, checkins: on('exChecks'), metas: on('exMetas') }), carregarXLSX()]).then(function (r) {
+    baixarXlsx(r[0]);
+    busy(false); fecharModal(); toast('Relatório gerado.');
+  }).catch(function (e) { busy(false); toast(msgErro(e), true); });
+}
+// SheetJS só é baixado quando alguém exporta
+function carregarXLSX() {
+  if (window.XLSX) return Promise.resolve();
+  return new Promise(function (res, rej) {
+    var s = document.createElement('script');
+    s.src = 'https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js';
+    s.onload = res;
+    s.onerror = function () { s.remove(); rej(new Error('Não consegui carregar o gerador de Excel. Confira a internet e tente de novo.')); };
+    document.head.appendChild(s);
+  });
+}
+function baixarXlsx(rel) {
+  var wb = XLSX.utils.book_new();
+  rel.abas.forEach(function (a) {
+    var linhas = a.linhas.map(function (l) {
+      return l.map(function (v, i) {
+        if (v === null || v === '') return null;
+        if (a.datas.indexOf(i) >= 0 && diaNum(v) !== null) return { t: 'n', v: diaNum(v) + 25569, z: 'dd/mm/yyyy' };   // data de verdade no Excel
+        if (a.pcts.indexOf(i) >= 0) return { t: 'n', v: v, z: '0%' };
+        return v;
+      });
+    });
+    var ws = XLSX.utils.aoa_to_sheet([a.cab].concat(linhas));
+    ws['!cols'] = a.cab.map(function (c) { return { wch: /Objetivo|^KR$|Descrição|Comentário|Alinhado/.test(c) ? 42 : Math.max(12, c.length + 2) }; });
+    ws['!autofilter'] = { ref: ws['!ref'] };
+    XLSX.utils.book_append_sheet(wb, ws, a.nome);
+  });
+  XLSX.writeFile(wb, rel.arquivo.replace(/[\\\/:*?"<>|]/g, '-') + '.xlsx');
 }
 
 /* ═════════════════════════ FORMULÁRIO DE KR ═════════════════════════ */
@@ -991,7 +1218,7 @@ function renderFormKR() {
     '<div class="modal-title">' + (f.id ? 'Editar KR' : 'Novo KR') + '</div><div class="modal-sub">🎯 ' + esc(o.titulo) + (o.time_id ? ' · ' + esc(nomeTime(o.time_id)) : '') + '</div>' +
     '<div class="field"><label class="lbl">Título do KR</label><input class="inp" id="fkTitulo" maxlength="300" value="' + esc(d.titulo) + '" oninput="S.fk.d.titulo=this.value;errosFK()" placeholder="Ex.: Retenção de alunos"></div>' +
     '<div class="field"><label class="lbl">Finalidade</label><div class="opts">' +
-      Object.keys(FIN).map(function (k) { return optHtml('fkFin', k, FIN[k].ic, FIN[k].tx, FIN[k].sub, d.finalidade === k); }).join('') + '</div></div>' +
+      Object.keys(FIN).map(function (k) { return optHtml('fkFin', k, FIN[k].ic, FIN[k].tx, FIN[k].sub, d.finalidade === k, !!f.id); }).join('') + '</div>' + (f.id ? '<div class="hint">A finalidade não muda depois de criado: distorceria o progresso.</div>' : '') + '</div>' +
     (d.finalidade === 'manter' ? '<div class="field"><label class="lbl">Tipo de manutenção</label><div class="opts c3">' +
       optHtml('fkMan', 'acima', '⬆️', 'Acima de', '', d.tipo_manter === 'acima') + optHtml('fkMan', 'abaixo', '⬇️', 'Abaixo de', '', d.tipo_manter === 'abaixo') +
       optHtml('fkMan', 'faixa', '↔️', 'Na faixa', '', d.tipo_manter === 'faixa') + '</div></div>' : '') +
@@ -1090,7 +1317,7 @@ function salvarFormKR() {
 }
 function apagarKR(id) {
   var k = IX.kr[id];
-  confirmar({ titulo: 'Apagar KR?', texto: '"' + k.titulo + '" e todos os check-ins dele. Não dá para desfazer.', ok: 'Apagar', perigo: true }).then(function (r) {
+  confirmar({ titulo: 'Apagar KR?', texto: '"' + k.titulo + '" sai do objetivo. Se já houver check-ins, o KR é arquivado (o histórico continua na planilha).', ok: 'Apagar', perigo: true }).then(function (r) {
     if (r) gravar('apagarKR', id).then(function () { fecharDrawer(); }, nada);
   });
 }
@@ -1434,6 +1661,7 @@ function admCiclos() {
     return '<tr><td><b>' + esc(c.nome) + '</b>' + (c.atual ? ' <span class="chip verde">★ atual</span>' : '') + '</td><td class="c">' + fmtData(c.data_inicio) + '</td><td class="c">' + fmtData(c.data_fim) + '</td>' +
       '<td class="c">' + ({ planejamento: 'Planejamento', ativo: 'Ativo', encerrado: 'Encerrado' })[c.status] + '</td><td class="c">' + (c.visivel ? 'Sim' : 'Não') + '</td>' +
       '<td><div class="adm-acoes"><button type="button" class="btn-sm ghost" onclick="abrirFormCiclo(' + id + ')">Editar</button>' +
+      '<button type="button" class="btn-sm ghost" onclick="abrirExportar(' + id + ')">Exportar</button>' +
       (!c.atual ? '<button type="button" class="btn-sm ghost" onclick="gravar(\'marcarCicloAtual\',' + id + ').then(nada,nada)">Marcar atual</button>' : '') +
       (c.status !== 'encerrado' ? '<button type="button" class="btn-sm ghost" onclick="copiarParaCiclo(' + id + ')">Copiar OKRs de…</button>' +
         '<button type="button" class="btn-sm ghost" onclick="encerrarCiclo(' + id + ')">Encerrar</button>' :
@@ -1656,7 +1884,8 @@ function fecharConfirma(v) {
 }
 function toggleMenu(ev, id) {
   ev.stopPropagation();
-  var m = $(id), aberto = m.classList.contains('open');
+  // sem id: o menu é o vizinho do botão (o mesmo objetivo pode estar em duas abas ao mesmo tempo)
+  var m = id ? $(id) : ev.currentTarget.nextElementSibling, aberto = m.classList.contains('open');
   fecharMenus();
   if (!aberto) m.classList.add('open');
 }

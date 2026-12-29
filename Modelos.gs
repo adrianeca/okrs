@@ -166,6 +166,7 @@ function desfazerReplicacao(repId) {
     }
     apagar_('KR_Contribuintes', 'kr_id', idsKr);
     apagar_('CheckIns', 'kr_id', idsKr);
+    apagar_('MetasParciais', 'kr_id', idsKr);
     apagar_('KRs', 'id', idsKr);
     apagar_('Objetivos', 'id', idsObj);
     apagar_('Replicacoes', 'id', [repId]);

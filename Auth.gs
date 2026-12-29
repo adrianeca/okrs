@@ -27,6 +27,7 @@ const FUNCOES_TELA_ = [
   'salvarCiclo', 'marcarCicloAtual', 'encerrarCiclo', 'reabrirCiclo', 'duplicarCiclo',
   'salvarObjetivo', 'duplicarObjetivo', 'travarObjetivo', 'apagarObjetivo',
   'salvarKR', 'apagarKR', 'registrarCheckin', 'comentarKR',
+  'moverObjetivo', 'moverKR', 'pausarKR', 'salvarMetasParciais', 'exportarCiclo',
   'salvarModelo', 'apagarModelo', 'replicarOKR', 'desfazerReplicacao',
   'salvarTime', 'salvarTimesEmLote', 'salvarColaborador', 'salvarColaboradoresEmLote',
   'salvarConfig', 'recarregarDados'

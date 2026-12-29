@@ -18,6 +18,10 @@ Unidades e detalhe do KR, e a área Admin.
 | **Detalhe do KR** (clique no KR) | Realizado, meta, %, planejado para hoje, gráfico planejado × realizado, **Atividades** (check-ins, comentários, edições) e **Mais informações** |
 | **Atualizar indicador** | Novo valor acumulado, data, perspectiva (4 opções), comentário |
 | **Novo objetivo** | Assistente em 4 etapas: Geral › Fundamentação › Mais detalhes (privado, alinhado a) › Revisão. Depois já abre o formulário de KR |
+| **Menu ⋯ do KR** | Editar, metas parciais, mover para cima/baixo, **pausar/retomar**, apagar |
+| **Metas parciais** | Mensal ou datas livres, digitando o acumulado ou o incremento. Em KR replicado, dá para aplicar a mesma curva nas outras unidades do lote |
+| **Duplicar objetivo** | Para o mesmo ciclo ou outro ciclo aberto, com progresso zerado. Funciona a partir de ciclo encerrado |
+| **⬇️ Exportar** | Excel com objetivos, KRs, metas parciais e check-ins. Na unidade (gestor dela ou admin) ou em Admin › Ciclos (ciclo inteiro) |
 | **KR** | Título, finalidade (aumentar, reduzir, manter, entregável), valor inicial e meta, unidade, responsável, contribuintes, fonte do dado |
 | **🧬 Replicar para unidades** | Origem (modelo, objetivo existente ou do zero) › Unidades (marca as que entram; quem já tem vem desmarcada) › Valores (grade; dá para **colar coluna do Sheets**, "aplicar a todas" e regra do modelo) › Revisar e criar (linha com erro fica vermelha e bloqueia) |
 | **Admin** | Ciclos (criar, marcar atual, encerrar/reabrir, copiar OKRs de outro ciclo), Times e Colaboradores (com **colar lista**), Modelos de KR, Replicações (desfazer lote), Configurações |
@@ -35,10 +39,14 @@ Unidades e detalhe do KR, e a área Admin.
   meta parcial vencida). Verde ≥ 100% do esperado, amarelo ≥ 70%, vermelho abaixo.
   A marquinha escura na barra é o esperado.
 - **Desatualizado**: sem check-in há mais de 14 dias.
+- **Com metas parciais**, o esperado é a última parcial vencida; antes da primeira vencer, é proporcional
+  aos dias até ela. Se a meta do KR mudar, revise as parciais (o app avisa).
+- **KR pausado** sai da média do objetivo, não aceita check-in e não aparece como pendente.
+- **Não mudam depois de criados**: tipo e nível do objetivo, finalidade do KR.
 - Perfis: **admin** (tudo), **gestor** (objetivos e KRs do próprio time; o líder do time vira
   gestor sozinho), **colaborador** (check-in nos KRs em que é responsável ou contribuinte).
 - Objetivo **travado**: só admin edita; check-in continua. Ciclo **encerrado**: só leitura.
-- Apagar objetivo que já tem check-in **arquiva** (o histórico fica na planilha).
+- Apagar objetivo ou KR que já tem check-in **arquiva** (o histórico fica na planilha).
 
 Todos os números (teto, faixas, dias) ficam na aba **Config** e em Admin › Configurações.
 
@@ -46,7 +54,7 @@ Todos os números (teto, faixas, dias) ficam na aba **Config** e em Admin › Co
 
 1. **Apps Script**: script.google.com → **Novo projeto** → renomeie para "OKRoad".
 2. Crie os arquivos (o editor põe a extensão sozinho; digite só o nome):
-   - tipo **Script**: `Code`, `Db`, `Setup`, `Auth`, `Okr`, `Progresso`, `Modelos`, `Admin`
+   - tipo **Script**: `Code`, `Db`, `Setup`, `Auth`, `Okr`, `Progresso`, `Modelos`, `Admin`, `Exportar`
      — cole o conteúdo do `.gs` de mesmo nome (o `Code` já existe: substitua o conteúdo);
    - tipo **HTML**: `Index`, `Css`, `Js`, `Tema` — cole o conteúdo do `.html` de mesmo nome.
      **Sem o `Tema` o app não abre** (é o visual BRASAS compartilhado).
@@ -66,6 +74,13 @@ Todos os números (teto, faixas, dias) ficam na aba **Config** e em Admin › Co
    4. **Configurações** › ADMINS: e-mails do BI e da gerência.
 6. Unidades: **＋ Novo › Replicar para unidades** › modelo "Padrão das unidades" › marque as
    unidades › cole valor inicial e meta de cada uma › Criar.
+
+## Atualizar uma instalação que já existe
+
+1. Cole de novo os arquivos que mudaram e crie os novos (o `Exportar` é novo, tipo Script).
+2. Rode **`configurarBanco`** no editor: acrescenta as colunas novas (`pausado`, `arquivado`,
+   `posicao`) sem apagar nada. Sem isso, pausar, arquivar e mover avisam o que falta.
+3. **Implantar › Gerenciar implantações › Editar › Nova versão** (o link continua o mesmo).
 
 ## Acesso pelo Hub
 
@@ -114,6 +129,7 @@ os e-mails de lembrete da Fase 2).
 | `Okr.gs` | Ciclos, objetivos, KRs, check-ins, detalhe do KR |
 | `Progresso.gs` | Cálculo do progresso, esperado, status e aba Cache_Progresso |
 | `Modelos.gs` | Modelos de KR e replicação em lote |
+| `Exportar.gs` | Dados do relatório do ciclo (o Excel é montado na tela) |
 | `Admin.gs` | Times, colaboradores (com colar lista), configurações |
 | `Index.html` | Estrutura da página |
 | `Css.html` | Estilo próprio do OKRoad (cores de status, cards, drawer, grade) |
@@ -124,8 +140,7 @@ os e-mails de lembrete da Fase 2).
 ## Próximas fases (documento base)
 
 - **Fase 2**: Dashboard gerencial, Ranking de unidades (usa `replicacao_id` + ordem do KR),
-  tela Empresa completa, planejar metas parciais (aba `MetasParciais` já existe e já entra
-  no cálculo do esperado e no gráfico), lembrete semanal, exportar relatório.
+  tela Empresa completa, Analytics de adoção, lembrete semanal.
 - **Fase 3**: import automático do SophiA (`fonte_dado`, check-in com `origem = automatico`),
   Analytics, Mapa Estratégico, resumo semanal, snapshot (aba `Historico_Progresso`), Tarefas.
 - **Migração**: importar o Q4 2026 do "Baixar relatório" do Qulture como ciclo histórico.

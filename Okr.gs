@@ -18,8 +18,27 @@ function objetivoDe_(id) {
 }
 function krDe_(id) {
   const k = buscar_('KRs', 'id', id);
-  if (!k) throw new Error('KR não encontrado (pode ter sido apagado). Recarregue a página.');
+  if (!k || bool_(k.arquivado)) throw new Error('KR não encontrado (pode ter sido apagado). Recarregue a página.');
   return normKR_(k);
+}
+/** KRs que valem (sem os arquivados). Use sempre este, não lerAba_('KRs') direto. */
+function krsAtivos_() {
+  return lerAba_('KRs').map(normKR_).filter(k => !k.arquivado);
+}
+// Ordem na tela; quem nunca foi movido (posicao vazia) fica no fim, na ordem da planilha
+function porPosicao_(a, b) {
+  const pa = a.posicao === null ? Infinity : a.posicao, pb = b.posicao === null ? Infinity : b.posicao;
+  return pa === pb ? 0 : pa - pb;
+}
+/** Troca o item de lugar com o vizinho e devolve os patches de posicao de toda a lista. */
+function patchesMover_(lista, id, dir) {
+  const i = lista.findIndex(x => x.id === id), j = i + (dir === 'cima' ? -1 : 1);
+  if (i < 0 || j < 0 || j >= lista.length) return null;
+  const nova = lista.slice();
+  nova[i] = lista[j]; nova[j] = lista[i];
+  const patches = {};
+  nova.forEach((x, n) => { patches[x.id] = { posicao: n + 1 }; });
+  return patches;
 }
 function contribsDe_(krId) {
   return lerAba_('KR_Contribuintes').filter(c => c.kr_id === krId)
@@ -119,7 +138,7 @@ function duplicarCiclo(origemId, destinoId) {
     if (origemId === destinoId) throw new Error('Escolha um ciclo de destino diferente do de origem.');
     const objs = lerAba_('Objetivos').map(normObjetivo_).filter(o => o.ciclo_id === origemId && !o.arquivado);
     if (!objs.length) throw new Error('O ciclo de origem não tem objetivos.');
-    const krs = lerAba_('KRs').map(normKR_);
+    const krs = krsAtivos_();
     const contribs = lerAba_('KR_Contribuintes');
     const mapaObj = {}, mapaRep = {};
     objs.forEach(o => { mapaObj[o.id] = novoId_('obj'); });
@@ -137,7 +156,7 @@ function duplicarCiclo(origemId, destinoId) {
     const novosKrs = [], novosContribs = [];
     krs.filter(k => mapaObj[k.objetivo_id]).forEach(k => {
       const nid = novoId_('kr');
-      novosKrs.push(Object.assign({}, k, { id: nid, objetivo_id: mapaObj[k.objetivo_id], replicacao_id: mapaRep[k.replicacao_id] || '' }));
+      novosKrs.push(Object.assign({}, k, { id: nid, objetivo_id: mapaObj[k.objetivo_id], replicacao_id: mapaRep[k.replicacao_id] || '', pausado: false }));
       contribs.filter(c => c.kr_id === k.id).forEach(c => novosContribs.push({ kr_id: nid, email_ou_time_id: c.email_ou_time_id }));
     });
     inserir_('Replicacoes', novasReps);
@@ -184,8 +203,9 @@ function salvarObjetivo(dados, opcoes) {
       const atual = objetivoDe_(dados.id);
       exigirCicloAberto_(cicloDe_(atual.ciclo_id));
       if (!podeEditarObjetivo_(u, atual)) throw new Error('Você não pode editar este objetivo' + (atual.travado ? ' (está travado).' : '.'));
-      if ((d.nivel !== atual.nivel || d.time_id !== atual.time_id) && !podeCriarObjetivo_(u, d)) {
-        throw new Error('Você não pode mover o objetivo para esse nível/time.');
+      if (d.nivel !== atual.nivel || d.tipo !== atual.tipo) throw new Error('Tipo e nível não mudam depois que o objetivo é criado.');
+      if ((d.time_id !== atual.time_id) && !podeCriarObjetivo_(u, d)) {
+        throw new Error('Você não pode mover o objetivo para esse time.');
       }
       if (d.objetivo_pai_id === atual.id) d.objetivo_pai_id = '';
       const patches = { [atual.id]: d };
@@ -209,27 +229,57 @@ function salvarObjetivo(dados, opcoes) {
   });
 }
 
-function duplicarObjetivo(id) {
+/**
+ * Copia objetivo, KRs e contribuintes, sem check-ins. destinoId = ciclo de destino (vazio =
+ * o mesmo ciclo). O ciclo de origem pode estar encerrado; o de destino, não.
+ * Metas parciais só vão junto no mesmo ciclo (as datas são do ciclo).
+ */
+function duplicarObjetivo(id, destinoId) {
   return comLock_(() => {
     const u = usuarioAtual_();
     const o = objetivoDe_(id);
-    exigirCicloAberto_(cicloDe_(o.ciclo_id));
+    const destino = cicloDe_(destinoId || o.ciclo_id);
+    exigirCicloAberto_(destino);
+    if (u.perfil !== 'admin' && !destino.visivel && !destino.atual) throw new Error('Ciclo não encontrado.');
     if (!podeCriarObjetivo_(u, o)) throw new Error('Você não pode criar objetivo neste time.');
-    const novo = Object.assign({}, o, { id: novoId_('obj'), titulo: o.titulo + ' (cópia)', travado: false, replicacao_id: '', criado_em: '' });
-    const krs = lerAba_('KRs').map(normKR_).filter(k => k.objetivo_id === id);
+    const mesmo = destino.id === o.ciclo_id;
+    const novo = Object.assign({}, o, {
+      id: novoId_('obj'), ciclo_id: destino.id, titulo: o.titulo + (mesmo ? ' (cópia)' : ''),
+      objetivo_pai_id: mesmo ? o.objetivo_pai_id : '', travado: false, arquivado: false, replicacao_id: '', posicao: null, criado_em: ''
+    });
+    const krs = krsAtivos_().filter(k => k.objetivo_id === id);
     const contribs = lerAba_('KR_Contribuintes');
-    const novosKrs = [], novosContribs = [];
+    const metas = mesmo ? metasPorKr_() : {};
+    const novosKrs = [], novosContribs = [], novasMetas = [];
     krs.forEach(k => {
       const nid = novoId_('kr');
-      novosKrs.push(Object.assign({}, k, { id: nid, objetivo_id: novo.id, replicacao_id: '' }));
+      novosKrs.push(Object.assign({}, k, { id: nid, objetivo_id: novo.id, replicacao_id: '', pausado: false }));
       contribs.filter(c => c.kr_id === k.id).forEach(c => novosContribs.push({ kr_id: nid, email_ou_time_id: c.email_ou_time_id }));
+      (metas[k.id] || []).forEach(m => novasMetas.push(Object.assign({}, m, { id: novoId_('mp'), kr_id: nid })));
     });
     inserir_('Objetivos', [novo]);
     inserir_('KRs', novosKrs);
     inserir_('KR_Contribuintes', novosContribs);
-    recalcularCache_(o.ciclo_id);
+    inserir_('MetasParciais', novasMetas);
+    recalcularCache_(destino.id);
     log_('duplicar', 'Objetivo', novo.id, { origem: id }, novo);
-    return retorno_(o.ciclo_id, { objetivoId: novo.id });
+    return retorno_(o.ciclo_id, { objetivoId: novo.id, msg: mesmo ? 'Cópia criada.' : 'Objetivo copiado para ' + destino.nome + '.' });
+  });
+}
+
+/** Sobe ou desce o objetivo entre os do mesmo time e nível. dir = 'cima' | 'baixo'. */
+function moverObjetivo(id, dir) {
+  return comLock_(() => {
+    const u = usuarioAtual_();
+    const o = objetivoDe_(id);
+    exigirCicloAberto_(cicloDe_(o.ciclo_id));
+    if (u.perfil !== 'admin' && (o.nivel === 'empresa' || !ehGestorDoTime_(u, o.time_id))) throw new Error('Você não pode reordenar estes objetivos.');
+    exigirColuna_('Objetivos', 'posicao');
+    const irmaos = lerAba_('Objetivos').map(normObjetivo_)
+      .filter(x => x.ciclo_id === o.ciclo_id && x.nivel === o.nivel && x.time_id === o.time_id && !x.arquivado).sort(porPosicao_);
+    const patches = patchesMover_(irmaos, id, dir);
+    if (patches) atualizar_('Objetivos', 'id', patches);
+    return retorno_(o.ciclo_id);
   });
 }
 
@@ -267,6 +317,7 @@ function apagarObjetivo(id) {
     } else {
       apagar_('KR_Contribuintes', 'kr_id', idsKr);
       apagar_('CheckIns', 'kr_id', idsKr);   // só comentários, sem valor
+      apagar_('MetasParciais', 'kr_id', idsKr);
       apagar_('KRs', 'id', idsKr);
       apagar_('Objetivos', 'id', [id]);
       log_('apagar', 'Objetivo', id, o, null);
@@ -309,19 +360,23 @@ function salvarKR(dados, opcoes) {
     const k = limparKR_(dados);
     const erros = errosKR_(k);
     if (erros.length) throw new Error(erros.join(' '));
-    let obj, id = dados.id, antes = null, copias = 0;
+    let obj, id = dados.id, antes = null, copias = 0, avisoMetas = '';
     if (id) {
       const atual = krDe_(id);
       obj = objetivoDe_(atual.objetivo_id);
       antes = atual;
       exigirCicloAberto_(cicloDe_(obj.ciclo_id));
       if (!podeEditarObjetivo_(u, obj)) throw new Error('Você não pode editar este KR' + (obj.travado ? ' (o objetivo está travado).' : '.'));
+      if (k.finalidade !== atual.finalidade) throw new Error('A finalidade não muda depois que o KR é criado (distorce o progresso). Crie outro KR.');
+      if ((k.meta !== atual.meta || k.valor_inicial !== atual.valor_inicial) && metasPorKr_()[id]) {
+        avisoMetas = 'KR salvo. A meta ou o valor inicial mudou: revise as metas parciais.';
+      }
       if (!k.responsavel_email) k.responsavel_email = atual.responsavel_email || obj.responsavel_email;
       const patches = { [id]: k };
       if (opcoes.propagar && atual.replicacao_id) {
         const objsPorId = {};
         lerAba_('Objetivos').map(normObjetivo_).forEach(o => { objsPorId[o.id] = o; });
-        lerAba_('KRs').map(normKR_)
+        krsAtivos_()
           .filter(x => x.replicacao_id === atual.replicacao_id && x.ordem === atual.ordem && x.id !== id &&
             objsPorId[x.objetivo_id] && podeEditarObjetivo_(u, objsPorId[x.objetivo_id]))
           .forEach(x => { patches[x.id] = { titulo: k.titulo, descricao: k.descricao }; copias++; });
@@ -334,7 +389,7 @@ function salvarKR(dados, opcoes) {
       if (!k.responsavel_email) k.responsavel_email = obj.responsavel_email;
       const irmaos = lerAba_('KRs').filter(x => x.objetivo_id === obj.id);
       id = novoId_('kr');
-      inserir_('KRs', [Object.assign({ id: id, objetivo_id: obj.id, ordem: irmaos.length + 1 }, k)]);
+      inserir_('KRs', [Object.assign({ id: id, objetivo_id: obj.id, ordem: irmaos.reduce((m, x) => Math.max(m, num_(x.ordem) || 0, num_(x.posicao) || 0), 0) + 1 }, k)]);
     }
     if (Array.isArray(dados.contribuintes)) {
       const lista = dados.contribuintes.map(x => String(x || '').trim().toLowerCase()).filter(Boolean)
@@ -344,7 +399,7 @@ function salvarKR(dados, opcoes) {
     }
     log_(antes ? 'editar' : 'criar', 'KR', id, antes, Object.assign({ copias: copias }, k));
     recalcularCache_(obj.ciclo_id);
-    return retorno_(obj.ciclo_id, { krId: id, msg: copias ? 'Título alterado também em ' + copias + ' cópias.' : '' });
+    return retorno_(obj.ciclo_id, { krId: id, msg: avisoMetas || (copias ? 'Título alterado também em ' + copias + ' cópias.' : '') });
   });
 }
 
@@ -357,12 +412,95 @@ function apagarKR(id) {
     if (!podeEditarObjetivo_(u, obj)) throw new Error('Você não pode apagar este KR.');
     const temCheckin = lerAba_('CheckIns').some(c => c.kr_id === id && c.valor !== '');
     if (temCheckin && u.perfil !== 'admin') throw new Error('Este KR já tem check-ins. Só um admin pode apagá-lo.');
-    apagar_('KR_Contribuintes', 'kr_id', [id]);
-    apagar_('CheckIns', 'kr_id', [id]);
-    apagar_('KRs', 'id', [id]);
-    log_('apagar', 'KR', id, kr, null);
+    if (temCheckin) {
+      exigirColuna_('KRs', 'arquivado');
+      atualizar_('KRs', 'id', { [id]: { arquivado: true } });
+      log_('arquivar', 'KR', id, kr, null);
+    } else {
+      apagar_('KR_Contribuintes', 'kr_id', [id]);
+      apagar_('CheckIns', 'kr_id', [id]);   // só comentários, sem valor
+      apagar_('MetasParciais', 'kr_id', [id]);
+      apagar_('KRs', 'id', [id]);
+      log_('apagar', 'KR', id, kr, null);
+    }
     recalcularCache_(obj.ciclo_id);
-    return retorno_(obj.ciclo_id, { msg: 'KR apagado.' });
+    return retorno_(obj.ciclo_id, { msg: temCheckin ? 'KR arquivado (tinha check-ins; o histórico continua na planilha).' : 'KR apagado.' });
+  });
+}
+
+/** Carrega KR + objetivo e confere se o usuário pode editar (ciclo aberto, objetivo destravado). */
+function krEditavel_(u, id) {
+  const kr = krDe_(id);
+  const obj = objetivoDe_(kr.objetivo_id);
+  exigirCicloAberto_(cicloDe_(obj.ciclo_id));
+  if (!podeEditarObjetivo_(u, obj)) throw new Error('Você não pode editar este KR' + (obj.travado ? ' (o objetivo está travado).' : '.'));
+  return { kr: kr, obj: obj };
+}
+
+/** Pausado: sai da média do objetivo, não cobra check-in e não aceita check-in até retomar. */
+function pausarKR(id, pausar) {
+  return comLock_(() => {
+    const x = krEditavel_(usuarioAtual_(), id);
+    exigirColuna_('KRs', 'pausado');
+    atualizar_('KRs', 'id', { [id]: { pausado: !!pausar } });
+    log_(pausar ? 'pausar' : 'retomar', 'KR', id);
+    return retorno_(x.obj.ciclo_id, { msg: pausar ? 'KR pausado: fora do cálculo do objetivo.' : 'KR retomado.' });
+  });
+}
+
+/** Sobe ou desce o KR dentro do objetivo. Mexe só em posicao; ordem casa os KRs entre unidades. */
+function moverKR(id, dir) {
+  return comLock_(() => {
+    const x = krEditavel_(usuarioAtual_(), id);
+    exigirColuna_('KRs', 'posicao');
+    const patches = patchesMover_(krsAtivos_().filter(k => k.objetivo_id === x.obj.id).sort(porPosicao_), id, dir);
+    if (patches) atualizar_('KRs', 'id', patches);
+    return retorno_(x.obj.ciclo_id);
+  });
+}
+
+/**
+ * Metas parciais do KR (aumentar/reduzir). lista = [{data, valor}] com o valor ACUMULADO do
+ * indicador na data; tipo = como a pessoa digitou ('acumulada' | 'incremental'). Substitui o
+ * plano inteiro; lista vazia remove.
+ * opcoes.propagar: leva a mesma curva (em % do caminho entre inicial e meta) para as cópias
+ * do KR nas outras unidades que o usuário pode editar.
+ */
+function salvarMetasParciais(krId, tipo, lista, opcoes) {
+  return comLock_(() => {
+    const u = usuarioAtual_();
+    const x = krEditavel_(u, krId), kr = x.kr;
+    const temCaminho = k => (k.finalidade === 'aumentar' || k.finalidade === 'reduzir') && k.valor_inicial !== null && k.meta !== null && k.meta !== k.valor_inicial;
+    if (!temCaminho(kr)) throw new Error('Metas parciais só valem para KR de aumentar ou reduzir.');
+    const ciclo = cicloDe_(x.obj.ciclo_id);
+    tipo = tipo === 'incremental' ? 'incremental' : 'acumulada';
+    const metas = (lista || []).map(m => ({ data: dataStr_(m.data), valor: num_(m.valor) })).sort((a, b) => a.data.localeCompare(b.data));
+    metas.forEach((m, i) => {
+      if (!m.data || m.valor === null) throw new Error('Preencha data e valor de todas as metas parciais.');
+      if (m.data <= ciclo.data_inicio || m.data > ciclo.data_fim) throw new Error('As datas precisam ficar dentro do ciclo.');
+      if (i && m.data === metas[i - 1].data) throw new Error('Há duas metas parciais na mesma data.');
+    });
+    const ult = metas[metas.length - 1];
+    if (ult && ult.data === ciclo.data_fim && Math.abs(ult.valor - kr.meta) > 0.005) throw new Error('A última meta parcial (fim do ciclo) precisa ser igual à meta do KR.');
+
+    const alvos = [kr];
+    if (opcoes && opcoes.propagar && kr.replicacao_id) {
+      const objs = {};
+      lerAba_('Objetivos').map(normObjetivo_).forEach(o => { objs[o.id] = o; });
+      krsAtivos_().filter(k => k.replicacao_id === kr.replicacao_id && k.ordem === kr.ordem && k.id !== kr.id && temCaminho(k) &&
+        objs[k.objetivo_id] && !objs[k.objetivo_id].arquivado && podeEditarObjetivo_(u, objs[k.objetivo_id])).forEach(k => alvos.push(k));
+    }
+    const linhas = [];
+    alvos.forEach(k => metas.forEach(m => {
+      const fr = (m.valor - kr.valor_inicial) / (kr.meta - kr.valor_inicial);
+      const valor = k.id === kr.id ? m.valor : Math.round((k.valor_inicial + fr * (k.meta - k.valor_inicial)) * 100) / 100;
+      linhas.push({ id: novoId_('mp'), kr_id: k.id, data_limite: m.data, valor_planejado: m === ult && Math.abs(fr - 1) < 1e-9 ? k.meta : valor, tipo: tipo });
+    }));
+    apagar_('MetasParciais', 'kr_id', alvos.map(k => k.id));
+    inserir_('MetasParciais', linhas);
+    log_(metas.length ? 'metas_parciais' : 'remover_metas_parciais', 'KR', krId, null, { tipo: tipo, metas: metas, copias: alvos.length - 1 });
+    return retorno_(ciclo.id, { krId: krId, msg: (metas.length ? 'Metas parciais salvas' : 'Metas parciais removidas') +
+      (alvos.length > 1 ? ' neste KR e em mais ' + (alvos.length - 1) + ' unidades.' : '.') });
   });
 }
 
@@ -376,6 +514,7 @@ function registrarCheckin(d) {
     const obj = objetivoDe_(kr.objetivo_id);
     const ciclo = cicloDe_(obj.ciclo_id);
     exigirCicloAberto_(ciclo);
+    if (kr.pausado) throw new Error('Este KR está pausado. Retome antes de atualizar.');
     if (!podeCheckin_(u, kr, obj, contribsDe_(kr.id))) throw new Error('Você não pode atualizar este KR.');
     let valor = num_(d.valor);
     if (kr.finalidade === 'entregavel') valor = valor ? 1 : 0;
@@ -410,12 +549,12 @@ function comentarKR(krId, texto) {
   });
 }
 
-/** Detalhe do KR (carregado ao abrir o painel): check-ins, comentários, edições, metas parciais. */
+/** Detalhe do KR (carregado ao abrir o painel): check-ins, comentários e edições. */
 function getDetalheKR(krId) {
   const u = usuarioAtual_();
   const kr = krDe_(krId);
   const obj = objetivoDe_(kr.objetivo_id);
-  const krsObj = lerAba_('KRs').map(normKR_).filter(k => k.objetivo_id === obj.id);
+  const krsObj = krsAtivos_().filter(k => k.objetivo_id === obj.id);
   const cpk = {};
   krsObj.forEach(k => { cpk[k.id] = contribsDe_(k.id); });
   if (!podeVerObjetivo_(u, obj, krsObj, cpk)) throw new Error('Este objetivo é privado.');
@@ -434,8 +573,5 @@ function getDetalheKR(krId) {
       .map(c => ({ campo: c, de: a[c], para: b[c] }));
     return { quando: String(l.timestamp || ''), autor: emailNorm_(l.usuario), acao: l.acao, mudancas: mud };
   });
-  const metas = lerAba_('MetasParciais').filter(m => m.kr_id === krId)
-    .map(m => ({ data: dataStr_(m.data_limite), valor: num_(m.valor_planejado) }))
-    .sort((a, b) => a.data.localeCompare(b.data));
-  return { krId: krId, checkins: checkins, edicoes: edicoes, metas: metas };
+  return { krId: krId, checkins: checkins, edicoes: edicoes };
 }

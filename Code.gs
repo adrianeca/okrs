@@ -12,6 +12,7 @@
  *   Okr.gs        ciclos, objetivos, KRs, check-ins
  *   Progresso.gs  cálculo do progresso e aba Cache_Progresso
  *   Modelos.gs    modelos de KR e replicação em lote para as unidades
+ *   Exportar.gs   dados do relatório do ciclo (.xlsx montado na tela)
  *   Admin.gs      times, colaboradores, configurações
  *
  * Propriedades do script (⚙️ Configurações do projeto → Propriedades do script):
@@ -93,6 +94,7 @@ function getInitialData(cicloId) {
     krs: [],
     contribuintes: [],
     progresso: {},
+    metas: {},
     replicacoes: [],
     modelos: (u.perfil === 'admin' || u.perfil === 'gestor') ? listarModelos_() : []
   };
@@ -103,10 +105,11 @@ function getInitialData(cicloId) {
 
   const cicloAberto = ciclo.status !== 'encerrado';
   const objsCiclo = lerAba_('Objetivos').map(normObjetivo_)
-    .filter(o => o.ciclo_id === ciclo.id && !o.arquivado);
+    .filter(o => o.ciclo_id === ciclo.id && !o.arquivado)
+    .sort(porPosicao_);
   const idsObj = {};
   objsCiclo.forEach(o => { idsObj[o.id] = true; });
-  const krsCiclo = lerAba_('KRs').map(normKR_).filter(k => idsObj[k.objetivo_id]);
+  const krsCiclo = krsAtivos_().filter(k => idsObj[k.objetivo_id]);
   const idsKr = {};
   krsCiclo.forEach(k => { idsKr[k.id] = true; });
   const contrib = lerAba_('KR_Contribuintes')
@@ -127,18 +130,26 @@ function getInitialData(cicloId) {
   out.objetivos = visiveis.map(o => Object.assign(o, {
     copias: o.replicacao_id ? copias[o.replicacao_id] : 0,
     pode_editar: cicloAberto && podeEditarObjetivo_(u, o),
+    pode_mover: cicloAberto && (u.perfil === 'admin' || (o.nivel !== 'empresa' && ehGestorDoTime_(u, o.time_id))),
+    // mesmo com o ciclo encerrado: serve para levar o objetivo para o ciclo novo
+    pode_duplicar: podeCriarObjetivo_(u, o),
     pode_travar: cicloAberto && u.perfil === 'admin',
     pode_apagar: cicloAberto && u.perfil === 'admin',
     pode_replicar: cicloAberto && (u.perfil === 'admin' || u.perfil === 'gestor')
   }));
   const objPorId = {};
   out.objetivos.forEach(o => { objPorId[o.id] = o; });
-  out.krs = krsCiclo.filter(k => idsVis[k.objetivo_id]).map(k => Object.assign(k, {
-    pode_checkin: cicloAberto && podeCheckin_(u, k, objPorId[k.objetivo_id], contribPorKr[k.id] || []),
+  const krsVis = krsCiclo.filter(k => idsVis[k.objetivo_id]);
+  out.krs = krsVis.map(k => Object.assign(k, {
+    pode_checkin: cicloAberto && !k.pausado && podeCheckin_(u, k, objPorId[k.objetivo_id], contribPorKr[k.id] || []),
     pode_editar: objPorId[k.objetivo_id].pode_editar
   }));
   out.contribuintes = contrib.filter(c => idsVis[(krsCiclo.find(k => k.id === c.kr_id) || {}).objetivo_id]);
-  out.progresso = progressoDoCiclo_(ciclo, krsCiclo, cfg, hoje);
+  out.progresso = progressoDoCiclo_(ciclo, krsVis, cfg, hoje);
+  const metas = metasPorKr_();
+  krsVis.forEach(k => {
+    if (metas[k.id]) out.metas[k.id] = metas[k.id].map(m => ({ data: m.data_limite, valor: num_(m.valor_planejado), tipo: m.tipo }));
+  });
   if (u.perfil === 'admin') out.replicacoes = listarReplicacoes_(ciclo.id);
   return out;
 }
@@ -181,7 +192,7 @@ function normObjetivo_(o) {
     objetivo_pai_id: String(o.objetivo_pai_id || ''), tipo: String(o.tipo || 'resultado'),
     privado: bool_(o.privado), travado: bool_(o.travado),
     modelo_id: String(o.modelo_id || ''), replicacao_id: String(o.replicacao_id || ''),
-    arquivado: bool_(o.arquivado), criado_em: String(o.criado_em || '')
+    arquivado: bool_(o.arquivado), criado_em: String(o.criado_em || ''), posicao: num_(o.posicao)
   };
 }
 function normKR_(k) {
@@ -191,8 +202,10 @@ function normKR_(k) {
     tipo_manter: String(k.tipo_manter || ''), valor_inicial: num_(k.valor_inicial),
     meta: num_(k.meta), meta_max: num_(k.meta_max), unidade_medida: String(k.unidade_medida || ''),
     responsavel_email: emailNorm_(k.responsavel_email), fonte_dado: String(k.fonte_dado || ''),
-    ordem: num_(k.ordem) || 0, modelo_id: String(k.modelo_id || ''),
-    replicacao_id: String(k.replicacao_id || '')
+    // ordem = casa o mesmo KR entre unidades (nunca muda); posicao = só a ordem na tela
+    ordem: num_(k.ordem) || 0, posicao: num_(k.posicao) === null ? (num_(k.ordem) || 0) : num_(k.posicao),
+    modelo_id: String(k.modelo_id || ''), replicacao_id: String(k.replicacao_id || ''),
+    pausado: bool_(k.pausado), arquivado: bool_(k.arquivado)
   };
 }
 

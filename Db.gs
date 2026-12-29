@@ -12,9 +12,10 @@ const ESQUEMA_ = {
   Times: ['id', 'nome', 'tipo', 'regional', 'lider_email', 'ativo', 'criado_em', 'criado_por', 'atualizado_em'],
   Colaboradores: ['email', 'nome', 'time_id', 'cargo', 'perfil', 'ativo', 'foto_url', 'criado_em', 'criado_por', 'atualizado_em'],
   Objetivos: ['id', 'ciclo_id', 'titulo', 'descricao', 'nivel', 'time_id', 'responsavel_email', 'objetivo_pai_id', 'tipo',
-    'privado', 'travado', 'modelo_id', 'replicacao_id', 'arquivado', 'criado_em', 'criado_por', 'atualizado_em'],
+    'privado', 'travado', 'modelo_id', 'replicacao_id', 'arquivado', 'criado_em', 'criado_por', 'atualizado_em', 'posicao'],
   KRs: ['id', 'objetivo_id', 'titulo', 'descricao', 'finalidade', 'tipo_manter', 'valor_inicial', 'meta', 'meta_max',
-    'unidade_medida', 'responsavel_email', 'fonte_dado', 'ordem', 'modelo_id', 'replicacao_id', 'criado_em', 'criado_por', 'atualizado_em'],
+    'unidade_medida', 'responsavel_email', 'fonte_dado', 'ordem', 'modelo_id', 'replicacao_id', 'criado_em', 'criado_por', 'atualizado_em',
+    'pausado', 'arquivado', 'posicao'],
   KR_Contribuintes: ['kr_id', 'email_ou_time_id', 'criado_em', 'criado_por'],
   CheckIns: ['id', 'kr_id', 'data_referencia', 'valor', 'perspectiva', 'comentario', 'autor_email', 'origem', 'criado_em'],
   MetasParciais: ['id', 'kr_id', 'data_limite', 'valor_planejado', 'tipo', 'criado_em', 'criado_por', 'atualizado_em'],
@@ -107,6 +108,13 @@ function celula_(v) {
 
 function cabecalho_(sh) {
   return sh.getRange(1, 1, 1, sh.getLastColumn()).getValues()[0].map(c => String(c).trim());
+}
+
+// Coluna nova no código que ainda não existe na planilha: avisa em vez de gravar "no vazio".
+function exigirColuna_(nome, coluna) {
+  if (cabecalho_(aba_(nome)).indexOf(coluna) < 0) {
+    throw new Error('Falta a coluna "' + coluna + '" na aba ' + nome + '. Rode configurarBanco no editor do Apps Script (não apaga nada).');
+  }
 }
 
 function valorParaCelula_(v) {
