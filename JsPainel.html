@@ -1,0 +1,363 @@
+<script>
+/* ════════════════════════════════════════════════════════════════════════════
+   OKRoad: Dashboard gerencial (tabela e ranking) e Analytics. Só leitura: usa os
+   dados que a tela já tem (S.d e índices IX), sem ida ao servidor.
+   Aparece para admin e gestor. No Analytics, o gestor vê só os times que lidera.
+   ════════════════════════════════════════════════════════════════════════════ */
+var DB_PADRAO = { vis: 'tabela', time: '', regional: '', sit: 'todos', persp: '', busca: '', ord: 'time', desc: false, ocultas: ['esp', 'resp'], lote: '', rkOrd: 'obj', rkDesc: true };
+var ST_IC = { verde: '✓', amarelo: '!', vermelho: '✕', neutro: '·' };
+
+// Filtros e colunas ficam guardados neste navegador (menos a busca)
+function dbEstado() {
+  if (S.db) return S.db;
+  S.db = Object.assign({}, DB_PADRAO);
+  try { Object.assign(S.db, JSON.parse(localStorage.getItem('okroad_painel') || '{}')); } catch (e) { /* navegador bloqueou: usa o padrão */ }
+  if (!Array.isArray(S.db.ocultas)) S.db.ocultas = DB_PADRAO.ocultas;
+  S.db.busca = '';
+  return S.db;
+}
+function dbSet(k, v) {
+  dbEstado()[k] = v;
+  try { localStorage.setItem('okroad_painel', JSON.stringify(Object.assign({}, S.db, { busca: '' }))); } catch (e) { /* idem */ }
+}
+function dbFiltro(k, v) { dbSet(k, v); renderDashCorpo(); }
+function dbLimpar() {
+  ['time', 'regional', 'sit', 'persp', 'busca'].forEach(function (k) { dbSet(k, DB_PADRAO[k]); });
+  renderPainel();
+}
+
+/* ─────────────── Dashboard: colunas da tabela ───────────────
+   v = valor para ordenar e exportar; h = html da célula (sem h, mostra v) */
+var DB_COLS = [
+  { k: 'time', tx: 'Unidade / time', v: function (r) { return r.time; }, h: function (r) { return '<b>' + esc(r.time) + '</b>'; } },
+  { k: 'obj', tx: 'Objetivo', v: function (r) { return r.o.titulo; } },
+  { k: 'persp', tx: 'Perspectiva', c: 1, v: function (r) { return r.persp.tx; }, h: function (r) { return '<span title="' + esc(r.persp.tx) + '">' + r.persp.ic + '</span>'; } },
+  { k: 'kr', tx: 'KR', fixa: 1, v: function (r) { return r.k.titulo; } },
+  { k: 'base', tx: 'Valor base', c: 1, v: function (r) { return r.ent ? null : r.k.valor_inicial; }, h: function (r) { return r.ent ? '-' : esc(fmtVal(r.k.valor_inicial, r.k.unidade_medida)); } },
+  { k: 'real', tx: 'Realizado', c: 1, v: function (r) { return r.ent ? (r.pr.valor_atual >= 1 ? 'Concluído' : 'Pendente') : r.atual; },
+    h: function (r) { return r.ent ? (r.pr.valor_atual >= 1 ? 'Concluído' : 'Pendente') : esc(fmtVal(r.atual, r.k.unidade_medida)); } },
+  { k: 'meta', tx: 'Meta', c: 1, v: function (r) { return r.ent ? 'Concluir' : (r.faixa ? r.k.meta + ' a ' + r.k.meta_max : r.k.meta); },
+    h: function (r) { return r.ent ? 'Concluir' : esc(fmtVal(r.k.meta, r.k.unidade_medida) + (r.faixa ? ' a ' + fmtVal(r.k.meta_max, r.k.unidade_medida) : '')); } },
+  { k: 'pct', tx: 'Progresso', c: 1, fixa: 1, pct: 1, v: function (r) { return r.pr.real; }, h: function (r) { return '<b>' + fmtPct(r.pr.real) + '</b>'; } },
+  { k: 'esp', tx: 'Esperado hoje', c: 1, pct: 1, v: function (r) { return r.pr.esperado; }, h: function (r) { return fmtPct(r.pr.esperado); } },
+  { k: 'status', tx: 'Status', c: 1, v: function (r) { return r.k.pausado ? 'Pausado' : STATUS_TX[r.pr.status]; },
+    h: function (r) { return r.k.pausado ? '<span class="chip">⏸ Pausado</span>' : '<span class="chip ' + r.pr.status + '">' + STATUS_TX[r.pr.status] + '</span>'; } },
+  { k: 'ult', tx: 'Último check-in', c: 1, data: 1, v: function (r) { return r.pr.data_ultimo || null; },
+    h: function (r) { return (r.pr.data_ultimo ? fmtData(r.pr.data_ultimo) : 'nunca') + (r.pr.desatualizado ? ' <span class="chip desat">desatualizado</span>' : ''); } },
+  { k: 'resp', tx: 'Responsável', v: function (r) { return nomeDe(r.k.responsavel_email); } }
+];
+function dbCols() { return DB_COLS.filter(function (c) { return c.fixa || S.db.ocultas.indexOf(c.k) < 0; }); }
+
+function dbLinhas() {
+  var f = S.db, b = f.busca.trim().toLowerCase();
+  var linhas = S.d.krs.map(function (k) {
+    var o = IX.obj[k.objetivo_id], t = IX.times[o.time_id], pr = IX.prog[k.id] || {};
+    return { k: k, o: o, t: t, pr: pr, time: o.nivel === 'empresa' ? 'Empresa' : (t ? t.nome : '-'), persp: PERSP[pr.perspectiva] || PERSP.nenhuma,
+      ent: k.finalidade === 'entregavel', faixa: k.finalidade === 'manter' && k.tipo_manter === 'faixa',
+      atual: pr.valor_atual === null || pr.valor_atual === undefined ? k.valor_inicial : pr.valor_atual };
+  }).filter(function (r) {
+    if (f.time === '@empresa') { if (r.o.nivel !== 'empresa') return false; }
+    else if (f.time === '@unidade' || f.time === '@area') { if (!r.t || '@' + r.t.tipo !== f.time) return false; }
+    else if (f.time && r.o.time_id !== f.time) return false;
+    if (f.regional && (!r.t || r.t.regional !== f.regional)) return false;
+    if (f.persp && (r.pr.perspectiva || 'nenhuma') !== f.persp) return false;
+    if (f.sit === 'pausados' ? !r.k.pausado : (f.sit !== 'todos' && r.k.pausado && f.sit !== 'parciais')) return false;
+    if (f.sit === 'off' && r.pr.status !== 'vermelho' && r.pr.status !== 'amarelo') return false;
+    if (f.sit === 'desat' && !r.pr.desatualizado) return false;
+    if (f.sit === 'parciais' && !r.pr.tem_metas_parciais) return false;
+    return !b || [r.time, r.o.titulo, r.k.titulo, nomeDe(r.k.responsavel_email)].join(' ').toLowerCase().indexOf(b) >= 0;
+  });
+  var col = DB_COLS.filter(function (c) { return c.k === f.ord; })[0] || DB_COLS[0];
+  return linhas.sort(function (a, c) {
+    return comparar(col.v(a), col.v(c), f.desc) || a.time.localeCompare(c.time, 'pt-BR') || a.o.titulo.localeCompare(c.o.titulo, 'pt-BR') || a.k.posicao - c.k.posicao;
+  });
+}
+// Vazio vai sempre para o fim, nos dois sentidos
+function comparar(a, b, desc) {
+  var va = a === null || a === undefined || a === '', vb = b === null || b === undefined || b === '';
+  if (va || vb) return va === vb ? 0 : (va ? 1 : -1);
+  var r = typeof a === 'number' && typeof b === 'number' ? a - b : String(a).localeCompare(String(b), 'pt-BR');
+  return desc ? -r : r;
+}
+function opcoes(lista, atual) {
+  return lista.map(function (x) { return '<option value="' + esc(x[0]) + '"' + (x[0] === atual ? ' selected' : '') + '>' + esc(x[1]) + '</option>'; }).join('');
+}
+function regionaisDe() {
+  return S.d.times.map(function (t) { return t.regional; }).filter(function (r, i, a) { return r && a.indexOf(r) === i; }).sort();
+}
+
+function renderPainel() {
+  var el = $('abaPainel'), f = dbEstado();
+  if (!S.d.ciclo) { el.innerHTML = semCiclo(); return; }
+  // filtro guardado que não existe mais (time apagado, regional renomeada)
+  if (f.time && f.time[0] !== '@' && !IX.times[f.time]) dbSet('time', '');
+  if (f.regional && regionaisDe().indexOf(f.regional) < 0) dbSet('regional', '');
+  var tab = f.vis === 'tabela';
+  var regionais = '<select class="inp" aria-label="Regional" onchange="dbFiltro(\'regional\',this.value)">' + opcoes([['', 'Todas as regionais']].concat(regionaisDe().map(function (r) { return [r, r]; })), f.regional) + '</select>';
+  el.innerHTML =
+    '<div class="painel-h"><div><h2>📊 Dashboard gerencial</h2><div class="sub">' + (tab ? 'Todos os KRs do ciclo. Clique na linha para abrir o KR e no título da coluna para ordenar.' : 'O mesmo KR lado a lado em todas as unidades.') + '</div></div>' +
+      '<div class="acoes"><div class="seg">' + [['tabela', 'Tabela'], ['ranking', '🏆 Ranking']].map(function (v) {
+        return '<button type="button" class="' + (f.vis === v[0] ? 'on' : '') + '" onclick="dbSet(\'vis\',\'' + v[0] + '\');renderPainel()">' + v[1] + '</button>'; }).join('') + '</div>' +
+      (tab ? '<button type="button" class="export-csv-btn" onclick="dbColunas()">⚙️ Colunas</button>' : '') +
+      '<button type="button" class="export-csv-btn" onclick="dbExportar()">⬇️ Excel</button></div></div>' +
+    '<div class="db-filtros">' + (tab ?
+      '<input class="inp" aria-label="Buscar" placeholder="🔎 Buscar KR, objetivo ou responsável" value="' + esc(f.busca) + '" oninput="dbFiltro(\'busca\',this.value)">' +
+      '<select class="inp" aria-label="Time" onchange="dbFiltro(\'time\',this.value)">' + opcoes([['', 'Todos os times'], ['@unidade', 'Só unidades'], ['@area', 'Só áreas'], ['@empresa', 'Empresa']]
+        .concat(S.d.times.map(function (t) { return [t.id, t.nome]; })), f.time) + '</select>' + regionais +
+      '<select class="inp" aria-label="Situação" onchange="dbFiltro(\'sit\',this.value)">' + opcoes([['todos', 'Todas as situações'], ['off', 'Off track'], ['desat', 'Desatualizados'], ['parciais', 'Com metas parciais'], ['pausados', 'Pausados']], f.sit) + '</select>' +
+      '<select class="inp" aria-label="Perspectiva" onchange="dbFiltro(\'persp\',this.value)">' + opcoes([['', 'Todas as perspectivas']].concat(Object.keys(PERSP).map(function (p) { return [p, PERSP[p].ic + ' ' + PERSP[p].tx]; })), f.persp) + '</select>' +
+      '<button type="button" class="btn-link" onclick="dbLimpar()">Limpar filtros</button>'
+      : '<select class="inp" aria-label="Lote de OKRs" onchange="dbSet(\'rkOrd\',\'obj\');dbFiltro(\'lote\',this.value)">' + opcoes(rkLotes().map(function (l) { return [l.id, l.titulo + ' (' + l.objs.length + ' unidades)']; }), rkLoteAtual()) + '</select>' + regionais) + '</div>' +
+    '<div id="dbCorpo"></div>';
+  renderDashCorpo();
+}
+function renderDashCorpo() { $('dbCorpo').innerHTML = S.db.vis === 'tabela' ? htmlDashTabela() : htmlRanking(); }
+
+// Barra única com a divisão dos KRs por status (cor + ícone + número)
+function htmlDistrib(krs) {
+  var n = { verde: 0, amarelo: 0, vermelho: 0, neutro: 0 };
+  krs.forEach(function (k) { n[(IX.prog[k.id] || {}).status || 'neutro']++; });
+  var ks = Object.keys(n).filter(function (s) { return n[s]; });
+  return '<div class="distrib">' + ks.map(function (s) { return '<i class="' + s + '" style="flex:' + n[s] + '" title="' + STATUS_TX[s] + ': ' + n[s] + ' de ' + krs.length + '"></i>'; }).join('') + '</div>' +
+    '<div class="distrib-leg">' + ks.map(function (s) { return '<span><i class="' + s + '">' + ST_IC[s] + '</i>' + STATUS_TX[s] + ' <b>' + n[s] + '</b></span>'; }).join('') + '</div>';
+}
+function thOrd(k, tx, atual, desc, fn, centro) {
+  return '<th' + (centro ? ' class="c"' : '') + (atual === k ? ' aria-sort="' + (desc ? 'descending' : 'ascending') + '"' : '') + '><button type="button" class="th-ord" onclick="' + fn + '(' + jsq(k) + ')">' + esc(tx) + (atual === k ? (desc ? ' ▼' : ' ▲') : '') + '</button></th>';
+}
+function dbOrdenar(k) {
+  dbSet('desc', S.db.ord === k ? !S.db.desc : false);
+  dbSet('ord', k);
+  renderDashCorpo();
+}
+function htmlDashTabela() {
+  var ls = dbLinhas(), cols = dbCols();
+  if (!ls.length) return '<div class="card vazio">' + (S.d.krs.length ? 'Nenhum KR com esses filtros.' : 'Nenhum KR neste ciclo ainda.') + '</div>';
+  var ativos = ls.filter(function (r) { return !r.k.pausado; });
+  return '<div class="db-kpis"><div class="card card-b"><div class="lbl">KRs</div><div class="kpi">' + ls.length + '</div><div class="hint">' + (ls.length - ativos.length) + ' pausado(s)</div></div>' +
+      '<div class="card card-b"><div class="lbl">Atingimento médio</div><div class="kpi">' + fmtPct(media(ativos.map(function (r) { return r.pr.p; }))) + '</div><div class="hint">média destes KRs, com teto de ' + S.d.config.teto + '%</div></div>' +
+      '<div class="card card-b"><div class="lbl">Status</div>' + htmlDistrib(ativos.map(function (r) { return r.k; })) + '</div></div>' +
+    '<div class="card"><div class="hist-section"><table class="hist-table adm-table db-tab"><thead><tr>' +
+      cols.map(function (c) { return thOrd(c.k, c.tx, S.db.ord, S.db.desc, 'dbOrdenar', c.c); }).join('') + '</tr></thead><tbody>' +
+      ls.map(function (r) {
+        return '<tr onclick="abrirKR(' + jsq(r.k.id) + ')">' + cols.map(function (c) { return '<td' + (c.c ? ' class="c"' : '') + '>' + (c.h ? c.h(r) : esc(c.v(r))) + '</td>'; }).join('') + '</tr>';
+      }).join('') + '</tbody></table></div></div>';
+}
+function dbColunas() {
+  abrirModal('<div class="modal-title">Colunas da tabela</div><div class="modal-sub">A escolha fica guardada neste navegador e vale também para o Excel.</div><div class="field">' +
+    DB_COLS.map(function (c) { return '<label class="check-line" style="padding:5px 0"><input type="checkbox"' + (c.fixa || S.db.ocultas.indexOf(c.k) < 0 ? ' checked' : '') + (c.fixa ? ' disabled' : '') + ' onchange="dbColuna(' + jsq(c.k) + ',this.checked)"> ' + esc(c.tx) + '</label>'; }).join('') +
+    '</div><div class="modal-actions"><button type="button" class="save-btn" onclick="fecharModal()">Pronto</button></div>');
+}
+function dbColuna(k, on) {
+  dbSet('ocultas', S.db.ocultas.filter(function (x) { return x !== k; }).concat(on ? [] : [k]));
+  renderDashCorpo();
+}
+
+/* ─────────────── Ranking: um lote de replicação, uma coluna por KR ───────────────
+   O mesmo KR entre unidades = replicacao_id + ordem (não depende do título). */
+function rkLotes() {
+  var m = {};
+  S.d.objetivos.forEach(function (o) {
+    if (!o.replicacao_id) return;
+    (m[o.replicacao_id] = m[o.replicacao_id] || { id: o.replicacao_id, titulo: o.titulo, objs: [] }).objs.push(o);
+  });
+  return Object.keys(m).map(function (k) { return m[k]; }).sort(function (a, b) { return b.objs.length - a.objs.length; });
+}
+function rkLoteAtual() {
+  var ls = rkLotes();
+  return ls.some(function (l) { return l.id === S.db.lote; }) ? S.db.lote : (ls[0] || {}).id || '';
+}
+function rkDados() {
+  var id = rkLoteAtual(), lote = rkLotes().filter(function (l) { return l.id === id; })[0];
+  if (!lote) return null;
+  var cols = {};
+  var linhas = lote.objs.map(function (o) {
+    var x = { o: o, t: IX.times[o.time_id], krs: {}, p: IX.objProg[o.id].p };
+    (IX.krsPorObj[o.id] || []).forEach(function (k) {
+      if (k.replicacao_id !== id) return;   // KR que a unidade criou por conta própria não entra
+      x.krs[k.ordem] = k;
+      cols[k.ordem] = cols[k.ordem] || { ordem: k.ordem, titulo: k.titulo };
+    });
+    return x;
+  });
+  // Posição na rede: empate divide a mesma posição e o filtro de regional não muda
+  linhas.forEach(function (x) { x.pos = x.p === null ? null : 1 + linhas.filter(function (y) { return y.p !== null && y.p > x.p + 1e-9; }).length; });
+  var f = S.db;
+  var valor = function (x) {
+    if (f.rkOrd === 'nome') return x.t ? x.t.nome : '';
+    if (f.rkOrd === 'obj') return x.p;
+    var k = x.krs[f.rkOrd];
+    return k && !k.pausado ? (IX.prog[k.id] || {}).real : null;
+  };
+  var com = {};
+  lote.objs.forEach(function (o) { com[o.time_id] = true; });
+  var noFiltro = function (t) { return !f.regional || (t && t.regional === f.regional); };
+  return {
+    lote: lote, cols: Object.keys(cols).map(function (k) { return cols[k]; }).sort(function (a, b) { return a.ordem - b.ordem; }),
+    linhas: linhas.filter(function (x) { return noFiltro(x.t); }).sort(function (a, b) { return comparar(valor(a), valor(b), f.rkDesc) || (a.t ? a.t.nome : '').localeCompare(b.t ? b.t.nome : '', 'pt-BR'); }),
+    fora: S.d.times.filter(function (t) { return t.ativo && t.tipo === 'unidade' && !com[t.id] && noFiltro(t); })
+  };
+}
+function rkOrdenar(k) {
+  dbSet('rkDesc', S.db.rkOrd === k ? !S.db.rkDesc : k !== 'nome');
+  dbSet('rkOrd', k);
+  renderDashCorpo();
+}
+function htmlRanking() {
+  var r = rkDados(), f = S.db;
+  if (!r) return '<div class="card vazio">O ranking compara OKRs criados com <b>Replicar para unidades</b>.<br>Ainda não há nenhum neste ciclo.</div>';
+  if (!r.linhas.length) return '<div class="card vazio">Nenhuma unidade desta regional tem este OKR.</div>';
+  return '<div class="card"><div class="hist-section"><table class="hist-table adm-table db-tab"><thead><tr><th class="c">Posição</th>' + thOrd('nome', 'Unidade', f.rkOrd, f.rkDesc, 'rkOrdenar') +
+    r.cols.map(function (c) { return thOrd(String(c.ordem), c.titulo, String(f.rkOrd), f.rkDesc, 'rkOrdenar', 1); }).join('') + thOrd('obj', 'Objetivo', f.rkOrd, f.rkDesc, 'rkOrdenar', 1) + '</tr></thead><tbody>' +
+    r.linhas.map(function (x) {
+      var op = IX.objProg[x.o.id];
+      return '<tr onclick="verTime(' + jsq(x.o.time_id) + ')"><td class="c"><b>' + (x.pos === null ? '-' : x.pos + 'º') + '</b></td><td><b>' + esc(x.t ? x.t.nome : '-') + '</b>' + (x.t && x.t.regional ? '<div class="hint" style="margin:0">' + esc(x.t.regional) + '</div>' : '') + '</td>' +
+        r.cols.map(function (c) {
+          var k = x.krs[c.ordem];
+          if (!k) return '<td class="c">-</td>';
+          var pr = IX.prog[k.id] || {};
+          return '<td class="c rk-cel" onclick="event.stopPropagation();abrirKR(' + jsq(k.id) + ')">' +
+            (k.pausado ? '<span class="chip">⏸ Pausado</span>' : '<span class="chip ' + pr.status + '" title="' + STATUS_TX[pr.status] + '">' + ST_IC[pr.status] + ' ' + fmtPct(pr.real) + '</span>') +
+            '<div class="hint" style="margin:3px 0 0">' + valoresKR(k, pr) + '</div></td>';
+        }).join('') + '<td class="c"><span class="chip ' + op.status + '" title="' + STATUS_TX[op.status] + '">' + ST_IC[op.status] + ' ' + fmtPct(op.p) + '</span></td></tr>';
+    }).join('') + '</tbody></table>' +
+    '<div class="hint">✓ no ritmo, ! atenção, ✕ fora do ritmo. A posição considera a média do objetivo na rede inteira, com teto de ' + S.d.config.teto + '% por KR.</div>' +
+    (r.fora.length ? '<div class="hint"><b>Unidades sem este OKR (' + r.fora.length + '):</b> ' + r.fora.map(function (t) { return esc(t.nome); }).join(', ') + '</div>' : '') + '</div></div>';
+}
+
+/* Excel do que está na tela (mesmos filtros, colunas e ordem) */
+function dbExportar() {
+  var aba;
+  if (S.db.vis === 'tabela') {
+    var cols = dbCols(), ls = dbLinhas(), ind = function (p) { return cols.map(function (c, i) { return c[p] ? i : -1; }).filter(function (i) { return i >= 0; }); };
+    if (!ls.length) { toast('Nada para exportar com esses filtros.', true); return; }
+    aba = { nome: 'Dashboard', cab: cols.map(function (c) { return c.tx; }).concat('Unidade de medida'), datas: ind('data'), pcts: ind('pct'),
+      linhas: ls.map(function (r) { return cols.map(function (c) { var v = c.v(r); return v === undefined ? null : v; }).concat(r.k.unidade_medida); }) };
+  } else {
+    var r = rkDados();
+    if (!r || !r.linhas.length) { toast('Nada para exportar.', true); return; }
+    var cab = ['Posição', 'Unidade', 'Regional'], pcts = [];
+    r.cols.forEach(function (c) { pcts.push(cab.length); cab.push(c.titulo + ' (%)', c.titulo + ' realizado', c.titulo + ' meta'); });
+    pcts.push(cab.length); cab.push('Objetivo');
+    aba = { nome: 'Ranking', cab: cab, datas: [], pcts: pcts, linhas: r.linhas.map(function (x) {
+      var l = [x.pos, x.t ? x.t.nome : '', x.t ? x.t.regional : ''];
+      r.cols.forEach(function (c) {
+        var k = x.krs[c.ordem], pr = k && IX.prog[k.id];
+        if (!k || k.pausado) l.push(null, k ? 'Pausado' : null, null);
+        else l.push(pr.real, pr.valor_atual === null ? k.valor_inicial : pr.valor_atual, k.meta);
+      });
+      return l.concat(x.p);
+    }) };
+  }
+  busy(true);
+  carregarXLSX().then(function () { baixarXlsx({ arquivo: 'OKRoad - ' + aba.nome + ' - ' + S.d.ciclo.nome, abas: [aba] }); busy(false); })
+    .catch(function (e) { busy(false); toast(msgErro(e), true); });
+}
+
+/* ═════════════════════════ ANALYTICS ═════════════════════════ */
+function anDados() {
+  var u = S.d.usuario, adm = ehAdmin(), c = S.d.ciclo;
+  var noEscopo = function (tid) { return adm || (!!tid && u.timesGestor.indexOf(tid) >= 0); };
+  var objs = S.d.objetivos.filter(function (o) { return noEscopo(o.time_id); });
+  var krs = [];
+  objs.forEach(function (o) { krs = krs.concat(IX.krsPorObj[o.id] || []); });
+  var ativos = krs.filter(function (k) { return !k.pausado; });
+  // Ciclo já terminado: conta para trás a partir do último dia dele, não de hoje
+  var ref = Math.min(diaNum(S.d.hoje), diaNum(c.data_fim));
+  var emDia = function (k) { var pr = IX.prog[k.id] || {}; return !!pr.qtd && ref - diaNum(pr.data_ultimo) <= S.an.dias; };
+
+  // Pessoa com OKR = responsável por objetivo ou KR, ou contribuinte direto (em qualquer time)
+  var com = {};
+  S.d.objetivos.forEach(function (o) { com[o.responsavel_email] = true; });
+  S.d.krs.forEach(function (k) { com[k.responsavel_email] = true; (IX.contrib[k.id] || []).forEach(function (r) { com[r] = true; }); });
+  var pessoas = S.d.colaboradores.filter(function (p) { return p.ativo && noEscopo(p.time_id); });
+  var semOkr = pessoas.filter(function (p) { return !com[p.email]; });
+
+  var comStatus = ativos.filter(function (k) { return ['verde', 'amarelo', 'vermelho'].indexOf((IX.prog[k.id] || {}).status) >= 0; });
+  var noRitmo = function (l) { return l.filter(function (k) { return IX.prog[k.id].status === 'verde'; }).length; };
+
+  var atrasados = {};
+  ativos.filter(function (k) { return !emDia(k); }).forEach(function (k) {
+    var a = atrasados[k.responsavel_email] = atrasados[k.responsavel_email] || { email: k.responsavel_email, n: 0, ult: '', times: [] };
+    var pr = IX.prog[k.id] || {}, tid = IX.obj[k.objetivo_id].time_id, nt = tid ? nomeTime(tid) : 'Empresa';
+    a.n++;
+    if (pr.qtd && pr.data_ultimo > a.ult) a.ult = pr.data_ultimo;
+    if (a.times.indexOf(nt) < 0) a.times.push(nt);
+  });
+  var porTime = S.d.times.filter(function (t) { return noEscopo(t.id); }).map(function (t) {
+    var l = ativos.filter(function (k) { return IX.obj[k.objetivo_id].time_id === t.id; });
+    var cs = l.filter(function (k) { return comStatus.indexOf(k) >= 0; });
+    return { t: t, n: l.length, emDia: l.filter(emDia).length, ritmo: noRitmo(cs), base: cs.length };
+  });
+  return {
+    objs: objs, krs: krs, ativos: ativos, pessoas: pessoas, semOkr: semOkr, emDia: ativos.filter(emDia).length, comStatus: comStatus, ritmo: noRitmo(comStatus),
+    semKr: objs.filter(function (o) { return !(IX.krsPorObj[o.id] || []).length; }),
+    semPai: objs.filter(function (o) { return o.nivel !== 'empresa' && !IX.obj[o.objetivo_pai_id]; }),
+    atrasados: Object.keys(atrasados).map(function (e) { return atrasados[e]; }).sort(function (a, b) { return b.n - a.n || nomeDe(a.email).localeCompare(nomeDe(b.email), 'pt-BR'); }),
+    porTime: porTime.filter(function (x) { return x.n; }).sort(function (a, b) { return a.emDia / a.n - b.emDia / b.n || a.t.nome.localeCompare(b.t.nome, 'pt-BR'); }),
+    timesSem: porTime.filter(function (x) { return x.t.ativo && !x.n; })
+  };
+}
+function anel(titulo, n, total, detalhe) {
+  var p = total ? n / total : null, r = 42, comp = 2 * Math.PI * r;
+  return '<div class="card card-b anel"><svg viewBox="0 0 100 100" role="img" aria-label="' + esc(titulo + ': ' + fmtPct(p)) + '"><circle class="trilho" cx="50" cy="50" r="' + r + '"/>' +
+    (p ? '<circle class="valor" cx="50" cy="50" r="' + r + '" stroke-dasharray="' + (p * comp).toFixed(1) + ' ' + comp.toFixed(1) + '" transform="rotate(-90 50 50)"/>' : '') +
+    '<text x="50" y="51">' + (p === null ? '-' : fmtPct(p)) + '</text></svg><div><div class="card-t">' + esc(titulo) + '</div><div class="hint">' + detalhe + '</div></div></div>';
+}
+function numAn(titulo, v, detalhe) {
+  return '<div class="card card-b"><div class="lbl">' + esc(titulo) + '</div><div class="kpi">' + v + '</div><div class="hint">' + detalhe + '</div></div>';
+}
+function verLista(titulo, itens) {
+  return itens.length ? '<details><summary>Ver ' + titulo + '</summary><div class="an-lista">' + itens.map(function (x) { return '<div>' + x + '</div>'; }).join('') + '</div></details>' : '';
+}
+function linkObj(o) {
+  return '<button type="button" class="btn-link" onclick="verTime(' + jsq(o.time_id || 'empresa') + ')">' + esc((o.time_id ? nomeTime(o.time_id) + ': ' : '') + o.titulo) + '</button>';
+}
+function renderAnalytics() {
+  var el = $('abaAnalytics');
+  if (!S.d.ciclo) { el.innerHTML = semCiclo(); return; }
+  S.an = S.an || { dias: S.d.config.diasPendente };
+  var a = anDados(), c = S.d.ciclo, n = a.atrasados.length;
+  var periodos = [7, 14, 30, S.d.config.diasPendente].filter(function (x, i, l) { return l.indexOf(x) === i; }).sort(function (x, y) { return x - y; });
+  var pessoasCom = a.pessoas.length - a.semOkr.length;
+  el.innerHTML =
+    '<div class="painel-h"><div><h2>📈 Analytics</h2><div class="sub">' + (ehAdmin() ? 'Toda a rede' : 'Times que você lidera') + ' · ' + esc(c.nome) + '</div></div>' +
+      '<div class="acoes"><button type="button" class="export-csv-btn" onclick="abrirExportar(' + jsq(c.id) + ')">⬇️ Baixar relatório</button></div></div>' +
+    (diaNum(S.d.hoje) < diaNum(c.data_inicio) ? '<div class="aviso info">O ciclo ainda não começou: os números de monitoramento passam a valer em ' + fmtData(c.data_inicio) + '.</div>' : '') +
+    '<div class="sec-t">Planejamento</div><div class="an-grid">' +
+      anel('Colaboradores com OKR', pessoasCom, a.pessoas.length, '<b>' + pessoasCom + '</b> de ' + a.pessoas.length + ' ativos, como responsável ou contribuinte' +
+        verLista('quem está sem OKR', a.semOkr.map(function (p) { return esc(p.nome) + (p.time_id ? ' · ' + esc(nomeTime(p.time_id)) : ''); }))) +
+      numAn('Objetivos e KRs', a.objs.length + ' / ' + a.krs.length, 'média de <b>' + (a.objs.length ? fmtNum(a.krs.length / a.objs.length, 1) : '0') + '</b> KRs por objetivo') +
+      numAn('Objetivos sem KR', a.semKr.length, a.semKr.length ? 'ficam sem progresso até ter KR' + verLista('objetivos', a.semKr.map(linkObj)) : 'todos têm pelo menos um KR') +
+      numAn('Objetivos sem alinhamento', a.semPai.length, 'de time ou individuais, sem objetivo acima' + verLista('objetivos', a.semPai.map(linkObj))) +
+    '</div>' +
+    '<div class="an-tit"><div class="sec-t">Monitoramento</div><div class="seg">' + periodos.map(function (d) {
+      return '<button type="button" class="' + (S.an.dias === d ? 'on' : '') + '" onclick="S.an.dias=' + d + ';renderAnalytics()">' + d + ' dias</button>'; }).join('') + '</div></div>' +
+    '<div class="an-grid">' +
+      anel('KRs atualizados', a.emDia, a.ativos.length, '<b>' + a.emDia + '</b> de ' + a.ativos.length + ' com check-in nos últimos ' + S.an.dias + ' dias' + (diaNum(S.d.hoje) > diaNum(c.data_fim) ? ' do ciclo' : '')) +
+      anel('KRs no ritmo', a.ritmo, a.comStatus.length, '<b>' + a.ritmo + '</b> de ' + a.comStatus.length + ' no esperado para hoje') +
+      '<div class="card card-b an-largo"><div class="lbl">KRs por status</div>' + (a.ativos.length ? htmlDistrib(a.ativos) : '<div class="hint">Nenhum KR ainda.</div>') +
+        (a.krs.length > a.ativos.length ? '<div class="hint">' + (a.krs.length - a.ativos.length) + ' KR(s) pausado(s) fora da conta.</div>' : '') + '</div>' +
+    '</div>' +
+    '<div class="adm-grid" style="margin-top:18px"><div class="card"><div class="card-h"><div><div class="card-t">Quem não atualizou (' + n + ')</div><div class="card-sub">Responsáveis com KR sem check-in nos últimos ' + S.an.dias + ' dias</div></div>' +
+      (n ? '<button type="button" class="export-csv-btn" onclick="anCopiar()">📋 Copiar e-mails</button>' : '') + '</div>' +
+      (n ? '<div class="hist-section"><table class="hist-table adm-table"><thead><tr><th>Responsável</th><th>Time</th><th class="c">KRs atrasados</th><th class="c">Último check-in</th></tr></thead><tbody>' + a.atrasados.map(function (x) {
+        return '<tr><td><b>' + esc(x.email ? nomeDe(x.email) : 'Sem responsável') + '</b></td><td>' + esc(x.times.length > 3 ? x.times.length + ' times' : x.times.join(', ')) + '</td><td class="c">' + x.n + '</td><td class="c">' + (x.ult ? fmtData(x.ult) : 'nunca') + '</td></tr>'; }).join('') + '</tbody></table></div>'
+        : '<div class="vazio">' + (a.ativos.length ? 'Todo mundo em dia.' : 'Nenhum KR ainda.') + '</div>') + '</div>' +
+    '<div class="card"><div class="card-h"><div><div class="card-t">Adesão por time</div><div class="card-sub">Menor atualização primeiro. Clique para abrir o time.</div></div></div>' +
+      (a.porTime.length ? '<div class="hist-section"><table class="hist-table adm-table db-tab"><thead><tr><th>Time</th><th class="c">KRs</th><th class="c">Atualizados</th><th class="c">No ritmo</th></tr></thead><tbody>' + a.porTime.map(function (x) {
+        return '<tr onclick="verTime(' + jsq(x.t.id) + ')"><td><b>' + esc(x.t.nome) + '</b></td><td class="c">' + x.n + '</td><td class="c"><b>' + fmtPct(x.emDia / x.n) + '</b> (' + x.emDia + ')</td><td class="c">' + (x.base ? '<b>' + fmtPct(x.ritmo / x.base) + '</b> (' + x.ritmo + ')' : '-') + '</td></tr>'; }).join('') + '</tbody></table>' : '<div class="card-b">') +
+        (a.timesSem.length ? '<div class="hint"><b>Times sem KR ativo (' + a.timesSem.length + '):</b> ' + a.timesSem.map(function (x) { return esc(x.t.nome); }).join(', ') + '</div>' : '') + '</div></div></div>';
+}
+// Copia pelo método antigo: a área de transferência moderna costuma ser bloqueada dentro do Apps Script
+function anCopiar() {
+  var lista = anDados().atrasados.map(function (x) { return x.email; }).filter(Boolean), txt = lista.join(', ');
+  var t = document.createElement('textarea'), ok = false;
+  t.value = txt; t.style.position = 'fixed'; t.style.opacity = '0';
+  document.body.appendChild(t); t.select();
+  try { ok = document.execCommand('copy'); } catch (e) { ok = false; }
+  t.remove();
+  if (ok) { toast(lista.length + ' e-mail(s) copiado(s).'); return; }
+  abrirModal('<div class="modal-title">E-mails</div><div class="modal-sub">O navegador bloqueou a cópia automática. Selecione e copie.</div><div class="field"><textarea class="inp" readonly onclick="this.select()">' + esc(txt) + '</textarea></div>' +
+    '<div class="modal-actions"><button type="button" class="save-btn" onclick="fecharModal()">Fechar</button></div>');
+}
+</script>

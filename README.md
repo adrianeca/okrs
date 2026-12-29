@@ -15,6 +15,9 @@ Unidades e detalhe do KR, e a área Admin.
 | **Header** | Seletor de ciclo (★ = atual), botão **＋ Novo** (objetivo, replicar, ciclo), seu nome e perfil, ← Hub, 🌙 modo escuro |
 | **Minha Home** | Seu % geral, seus times com barra de %, **KRs pendentes de check-in** (em vermelho, sem atualizar há mais de 7 dias), seus objetivos |
 | **Unidades e times** | Lista lateral com busca, filtro por tipo/regional e ordem por %; painel com os objetivos e KRs da unidade escolhida; filtros Todos / Off track / Desatualizados / Com metas parciais; item **Empresa** no topo |
+| **📊 Dashboard** (admin e gestor) | Tabela com todos os KRs: busca, filtros por time, regional, situação e perspectiva, ordenar pelo título da coluna, escolher colunas, baixar em Excel. Os filtros ficam guardados no navegador |
+| **🏆 Ranking** (dentro do Dashboard) | Unidades lado a lado, um KR por coluna, para OKRs criados com "Replicar para unidades" |
+| **📈 Analytics** (admin e gestor) | Planejamento (colaboradores com OKR, objetivos sem KR ou sem alinhamento) e Monitoramento (KRs atualizados em 7/14/30 dias, no ritmo, quem não atualizou com botão de copiar e-mails, adesão por time). Gestor vê só os times que lidera |
 | **Detalhe do KR** (clique no KR) | Realizado, meta, %, planejado para hoje, gráfico planejado × realizado, **Atividades** (check-ins, comentários, edições) e **Mais informações** |
 | **Atualizar indicador** | Novo valor acumulado, data, perspectiva (4 opções), comentário |
 | **Novo objetivo** | Assistente em 4 etapas: Geral › Fundamentação › Mais detalhes (privado, alinhado a) › Revisão. Depois já abre o formulário de KR |
@@ -56,7 +59,7 @@ Todos os números (teto, faixas, dias) ficam na aba **Config** e em Admin › Co
 2. Crie os arquivos (o editor põe a extensão sozinho; digite só o nome):
    - tipo **Script**: `Code`, `Db`, `Setup`, `Auth`, `Okr`, `Progresso`, `Modelos`, `Admin`, `Exportar`
      — cole o conteúdo do `.gs` de mesmo nome (o `Code` já existe: substitua o conteúdo);
-   - tipo **HTML**: `Index`, `Css`, `Js`, `Tema` — cole o conteúdo do `.html` de mesmo nome.
+   - tipo **HTML**: `Index`, `Css`, `Js`, `JsPainel`, `Tema` — cole o conteúdo do `.html` de mesmo nome.
      **Sem o `Tema` o app não abre** (é o visual BRASAS compartilhado).
    - ⚙️ Configurações do projeto → marque **"Mostrar o arquivo de manifesto appsscript.json"**
      e cole o `appsscript.json`.
@@ -77,7 +80,7 @@ Todos os números (teto, faixas, dias) ficam na aba **Config** e em Admin › Co
 
 ## Atualizar uma instalação que já existe
 
-1. Cole de novo os arquivos que mudaram e crie os novos (o `Exportar` é novo, tipo Script).
+1. Cole de novo os arquivos que mudaram e crie os novos (`Exportar`, tipo Script; `JsPainel`, tipo HTML).
 2. Rode **`configurarBanco`** no editor: acrescenta as colunas novas (`pausado`, `arquivado`,
    `posicao`) sem apagar nada. Sem isso, pausar, arquivar e mover avisam o que falta.
 3. **Implantar › Gerenciar implantações › Editar › Nova versão** (o link continua o mesmo).
@@ -134,13 +137,13 @@ os e-mails de lembrete da Fase 2).
 | `Index.html` | Estrutura da página |
 | `Css.html` | Estilo próprio do OKRoad (cores de status, cards, drawer, grade) |
 | `Js.html` | Toda a lógica da tela |
+| `JsPainel.html` | Dashboard, Ranking e Analytics |
 | `Tema.html` | Tema BRASAS compartilhado — cópia exata de `Desktop/Claude/modelo-tema` |
 | `appsscript.json` | Fuso de São Paulo, app da web no domínio |
 
 ## Próximas fases (documento base)
 
-- **Fase 2**: Dashboard gerencial, Ranking de unidades (usa `replicacao_id` + ordem do KR),
-  tela Empresa completa, Analytics de adoção, lembrete semanal.
+- **Fase 2**: lembrete semanal por e-mail, tela Empresa completa.
 - **Fase 3**: import automático do SophiA (`fonte_dado`, check-in com `origem = automatico`),
-  Analytics, Mapa Estratégico, resumo semanal, snapshot (aba `Historico_Progresso`), Tarefas.
+  Mapa Estratégico, resumo semanal, snapshot (aba `Historico_Progresso`), Tarefas.
 - **Migração**: importar o Q4 2026 do "Baixar relatório" do Qulture como ciclo histórico.

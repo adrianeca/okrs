@@ -232,6 +232,7 @@ function renderTudo() {
   $('userName').textContent = u.nome;
   $('userRole').textContent = ({ admin: 'Admin', gestor: 'Gestor', colaborador: 'Colaborador' })[u.perfil] +
     (u.timeId && IX.times[u.timeId] ? ' · ' + IX.times[u.timeId].nome : '');
+  document.querySelectorAll('.so-gestor').forEach(function (b) { b.style.display = ehGestor() ? '' : 'none'; });
   $('tabAdmin').style.display = ehAdmin() ? '' : 'none';
   $('menuNovoReplicar').style.display = ehGestor() ? '' : 'none';
   $('menuNovoCiclo').style.display = ehAdmin() ? '' : 'none';
@@ -257,16 +258,18 @@ function renderTudo() {
     (d.ciclo.status === 'encerrado' ? '<div class="aviso info">🔒 Este ciclo está encerrado: tudo aqui é somente leitura.</div>' : '');
 
   document.querySelectorAll('#tabsNav .tab-btn').forEach(function (b) { b.classList.toggle('active', b.getAttribute('data-aba') === S.aba); });
-  ['home', 'unidades', 'admin'].forEach(function (a) {
+  ['home', 'unidades', 'painel', 'analytics', 'admin'].forEach(function (a) {
     $('aba' + a.charAt(0).toUpperCase() + a.slice(1)).classList.toggle('ativa', a === S.aba);
   });
   if (S.aba === 'home') renderHome();
   else if (S.aba === 'unidades') renderUnidades();
+  else if (S.aba === 'painel') renderPainel();
+  else if (S.aba === 'analytics') renderAnalytics();
   else if (S.aba === 'admin') renderAdmin();
 }
 
 function irPara(aba) {
-  if (aba === 'admin' && !ehAdmin()) aba = 'home';
+  if ((aba === 'admin' && !ehAdmin()) || ((aba === 'painel' || aba === 'analytics') && !ehGestor())) aba = 'home';
   S.aba = aba;
   renderTudo();
   window.scrollTo(0, 0);

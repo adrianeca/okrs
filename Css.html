@@ -15,6 +15,7 @@
   --marca-esperado:#0f2035;
   --sel-bg:#e8eff7;     /* item selecionado na lista lateral */
   --err-row:#fee2e2;
+  --anel:#2a4d76;       /* anéis do Analytics */
 }
 :root[data-theme="dark"] {
   --st-verde:#4ade80;   --st-verde-bg:#12351f;
@@ -25,6 +26,7 @@
   --marca-esperado:#f5f8fc;
   --sel-bg:#1c3252;
   --err-row:#3d1519;
+  --anel:#89afd4;
 }
 
 /* ── HEADER ─────────────────────────────────────────────── */
@@ -330,6 +332,7 @@ input.inp:disabled, select.inp:disabled {background:var(--gray-100);color:var(--
 .adm-table td.c, .adm-table th.c {text-align:center}
 .adm-acoes {display:flex;gap:6px;flex-wrap:wrap;justify-content:flex-end}
 .adm-grid {display:grid;grid-template-columns:1fr 1fr;gap:18px;align-items:start}
+.adm-grid > *, .an-grid > *, .db-kpis > * {min-width:0}
 
 /* Toast e "gravando…" */
 .toast {
@@ -356,9 +359,46 @@ input.inp:disabled, select.inp:disabled {background:var(--gray-100);color:var(--
 :root[data-theme="dark"] .dr-head {background:#070f1c}
 :root[data-theme="dark"] .drawer-backdrop {background:rgba(0,0,0,.55)}
 
+/* ── DASHBOARD E ANALYTICS ──────────────────────────────── */
+.db-filtros {display:flex;gap:8px;flex-wrap:wrap;margin-bottom:14px;align-items:center}
+.db-filtros .inp {width:auto;flex:1 1 170px;max-width:320px}
+.db-kpis {display:grid;grid-template-columns:170px 230px 1fr;gap:14px;margin-bottom:14px}
+.kpi {font-size:1.8rem;font-weight:800;color:var(--text);line-height:1.1}
+.db-tab tbody tr {cursor:pointer}
+.db-tab td {font-size:.86rem;color:var(--text)}
+.db-tab td.c {font-variant-numeric:tabular-nums}
+.th-ord {background:none;border:none;color:inherit;font:inherit;text-transform:inherit;letter-spacing:inherit;cursor:pointer;padding:0;white-space:normal;text-align:inherit}
+.th-ord:hover {text-decoration:underline}
+.rk-cel:hover {box-shadow:inset 0 0 0 2px var(--navy-300)}
+.distrib {display:flex;gap:2px;height:14px;margin:4px 0 10px}
+.distrib i {border-radius:4px;min-width:4px}
+.distrib .verde, .distrib-leg .verde {background:var(--bar-verde)}
+.distrib .amarelo, .distrib-leg .amarelo {background:var(--bar-amarelo)}
+.distrib .vermelho, .distrib-leg .vermelho {background:var(--bar-vermelho)}
+.distrib .neutro, .distrib-leg .neutro {background:var(--bar-neutro)}
+.distrib-leg {display:flex;flex-wrap:wrap;gap:6px 18px;font-size:.84rem;color:var(--gray-600)}
+.distrib-leg i {display:inline-flex;align-items:center;justify-content:center;width:17px;height:17px;border-radius:4px;margin-right:6px;font-style:normal;font-size:.7rem;font-weight:800;color:#0a1628}
+.distrib-leg b {color:var(--text)}
+.an-grid {display:grid;grid-template-columns:repeat(4,1fr);gap:14px;align-items:start}
+.an-largo {grid-column:span 2}
+.an-tit {display:flex;align-items:flex-end;justify-content:space-between;gap:12px;margin:22px 0 10px}
+.an-tit .sec-t {margin-bottom:0}
+.anel {display:flex;gap:14px;align-items:center}
+.anel svg {width:96px;height:96px;flex-shrink:0}
+.anel circle {fill:none;stroke-width:10}
+.anel .trilho {stroke:var(--bar-trilho)}
+.anel .valor {stroke:var(--anel);stroke-linecap:butt}
+.anel text {fill:var(--text);font-size:21px;font-weight:800;text-anchor:middle;dominant-baseline:middle}
+.an-grid details {margin-top:6px}
+.an-grid summary {cursor:pointer;font-weight:700;color:var(--text-2)}
+.an-lista {max-height:180px;overflow-y:auto;margin-top:6px}
+.an-lista .btn-link {text-align:left;padding:3px 0}
+
 /* ── TELAS MENORES ──────────────────────────────────────── */
 @media (max-width:1100px) {
   .home-grid, .split, .adm-grid {grid-template-columns:1fr}
+  .an-grid, .db-kpis {grid-template-columns:1fr 1fr}
+  .db-kpis > :last-child {grid-column:1 / -1}
   .side {position:static}
   .side-list {max-height:320px}
   .kr-row {grid-template-columns:30px minmax(0,1fr) 140px 146px}
@@ -375,6 +415,8 @@ input.inp:disabled, select.inp:disabled {background:var(--gray-100);color:var(--
   .kr-row .kr-prog {grid-column:2}
   .kr-row .kr-acts {grid-column:2;justify-content:flex-start}
   .kr-row .menu-pop {right:auto;left:0}
+  .an-grid {grid-template-columns:1fr}
+  .an-largo {grid-column:auto}
   .dr-nums {grid-template-columns:1fr 1fr}
   .row2, .row3, .opts {grid-template-columns:1fr 1fr}
   .info-lista {grid-template-columns:1fr}

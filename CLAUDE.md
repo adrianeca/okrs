@@ -49,13 +49,24 @@ são recalculados a cada abertura (dependem da data de hoje).
 - Origem: slides do chefe dela, "qulture-rocks-catalogo-de-telas"
   (`1MqRgi1DNZ-aV7C_jwO7NuvL_4o131r7-_rPT0wtlFAE`). Feito: metas parciais, pausar KR, exportar,
   duplicar para outro ciclo, reordenar, KR com check-in arquivado, tipo/nível/finalidade travados.
-- Ainda falta: Analytics e Dashboard gerencial (próximos), Mapa Estratégico, Tarefas, travar KR,
+- Ainda falta: Mapa Estratégico, Tarefas, travar KR,
   permissões por ciclo. Avaliação e PDI: fora do OKRoad, a confirmar com o chefe dela.
 - **`KRs.ordem` casa o mesmo KR entre unidades e nunca muda.** A ordem na tela é `posicao`.
 - KRs: ler sempre por `krsAtivos_()` (exclui arquivados), não `lerAba_('KRs')` direto.
 - `MetasParciais.valor_planejado` é sempre o ACUMULADO; `tipo` só diz como foi digitado.
 - Coluna nova no esquema: usar `exigirColuna_` antes de gravar nela (senão grava no vazio).
 - Excel: SheetJS 0.18.5 via jsdelivr, carregado só ao exportar (evita novo escopo no manifesto).
+
+## Pacote 2: Dashboard, Ranking e Analytics (29/12/2026)
+
+- Tudo em `JsPainel.html`, só no navegador (usa `S.d`/`IX`, nenhuma função nova no servidor).
+  Abas visíveis para admin e gestor; no Analytics o gestor vê só `timesGestor`. É filtro de
+  tela, não de segurança: os dados não privados já chegam a todos.
+- Ranking: colunas por `replicacao_id` + `ordem`; posição pela média do objetivo (com teto).
+- "KRs atualizados" usa a data de referência do último check-in; em ciclo terminado, conta a
+  partir do fim do ciclo.
+- Lembrete por e-mail não foi feito (exige novo escopo no manifesto); por ora, "Copiar e-mails".
+- Anéis em `--anel` (azul); verde/amarelo/vermelho só para status, sempre com texto ou ícone.
 
 ## Tema BRASAS
 
@@ -73,5 +84,5 @@ são recalculados a cada abertura (dependem da data de hoje).
 
 - 15/12/2026: sintaxe de todos os `.gs` e do `<script>` conferida (esprima); toda chamada
   `api/gravar` da tela tem função no servidor. **Ainda não rodado no Apps Script.**
-- 29/12/2026: pacote 1 testado com o Apps Script simulado (planilha em memória) e a tela no
+- 29/12/2026: pacotes 1 e 2 testados com o Apps Script simulado (planilha em memória) e a tela no
   Chromium: claro, escuro, celular, Excel gerado. Falta conferir na publicação real.
