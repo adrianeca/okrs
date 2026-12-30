@@ -68,6 +68,12 @@ são recalculados a cada abertura (dependem da data de hoje).
 - Lembrete por e-mail não foi feito (exige novo escopo no manifesto); por ora, "Copiar e-mails".
 - Anéis em `--anel` (azul); verde/amarelo/vermelho só para status, sempre com texto ou ícone.
 
+## Líderes e regional (30/12/2026)
+
+- `Times.lider_email` guarda um ou mais e-mails separados por vírgula. No código: `t.lideres`
+  (lista, todos gestores do time) e `t.lider_email` (só o primeiro, responsável sugerido).
+- Ela não usa regional: segue opcional e os filtros somem quando nenhum time tem.
+
 ## Tema BRASAS
 
 - Usa `Tema.html` **1.2** (completo) — cópia de `Desktop/Claude/modelo-tema`. Não editar aqui.

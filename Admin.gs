@@ -14,7 +14,7 @@ function salvarTime(d, cicloId) {
       nome: texto_(d.nome, 100),
       tipo: TIPOS_TIME_.indexOf(d.tipo) >= 0 ? d.tipo : 'unidade',
       regional: texto_(d.regional, 60),
-      lider_email: emailNorm_(d.lider_email),
+      lider_email: listaEmails_([].concat(d.lideres || []).join(' ')).filter((e, i, a) => a.indexOf(e) === i).join(', '),
       ativo: d.ativo !== false
     };
     if (!t.nome) throw new Error('Escreva o nome do time.');
@@ -32,29 +32,39 @@ function salvarTime(d, cicloId) {
   });
 }
 
-/** Colar lista: nome ; tipo (unidade/area) ; regional ; e-mail do líder. Nome igual = atualiza. */
+/**
+ * Colar lista: nome ; tipo (unidade/area) ; regional (opcional) ; e-mail(s) do(s) líder(es).
+ * Nome igual = atualiza (campo vazio mantém o que já existia). Os líderes são reconhecidos pelo @, então funciona com ou sem a coluna
+ * regional, com vários e-mails na célula ou com a unidade repetida em mais de uma linha.
+ */
 function salvarTimesEmLote(texto, cicloId) {
   return comLock_(() => {
     exigirAdmin_();
     const existentes = {};
     lerAba_('Times').forEach(t => { existentes[String(t.nome).trim().toLowerCase()] = t; });
-    const novos = [], patches = {};
-    let n = 0;
+    const lista = {};
     linhasColadas_(texto).forEach(c => {
-      const nome = texto_(c[0], 100);
+      const nome = texto_(c[0], 100), chave = nome.toLowerCase();
       if (!nome || /^nome$/i.test(nome)) return;
-      const tipo = /^[áa]rea/i.test(c[1] || '') ? 'area' : 'unidade';
-      const t = { nome: nome, tipo: tipo, regional: texto_(c[2], 60), lider_email: emailNorm_(c[3]), ativo: true };
-      const ex = existentes[nome.toLowerCase()];
-      if (ex) patches[ex.id] = t;
-      else { t.id = novoId_('tim'); novos.push(t); existentes[nome.toLowerCase()] = t; }
-      n++;
+      const t = lista[chave] = lista[chave] || { nome: nome, tipo: /^[áa]rea/i.test(c[1] || '') ? 'area' : 'unidade', regional: '', lideres: [] };
+      if (c[2] && c[2].indexOf('@') < 0) t.regional = texto_(c[2], 60);
+      listaEmails_(c.slice(2).join(' ')).forEach(e => { if (t.lideres.indexOf(e) < 0) t.lideres.push(e); });
     });
-    if (!n) throw new Error('Nenhuma linha reconhecida. Formato: nome ; tipo ; regional ; e-mail do líder');
+    const novos = [], patches = {};
+    let semLider = 0;
+    Object.keys(lista).forEach(chave => {
+      const x = lista[chave], ex = existentes[chave];
+      // campo vazio na lista não apaga o que já estava cadastrado
+      const t = { nome: x.nome, tipo: x.tipo, regional: x.regional || (ex ? ex.regional : ''), lider_email: x.lideres.join(', ') || (ex ? ex.lider_email : ''), ativo: true };
+      if (!t.lider_email) semLider++;
+      if (ex) patches[ex.id] = t;
+      else novos.push(Object.assign({ id: novoId_('tim') }, t));
+    });
+    if (!Object.keys(lista).length) throw new Error('Nenhuma linha reconhecida. Formato: nome ; tipo ; regional ; e-mail do líder');
     if (Object.keys(patches).length) atualizar_('Times', 'id', patches);
     inserir_('Times', novos);
     log_('importar', 'Time', '', null, { novos: novos.length, atualizados: Object.keys(patches).length });
-    return retorno_(cicloId, { msg: novos.length + ' times novos, ' + Object.keys(patches).length + ' atualizados.' });
+    return retorno_(cicloId, { msg: novos.length + ' times novos, ' + Object.keys(patches).length + ' atualizados.' + (semLider ? ' ' + semLider + ' sem líder.' : '') });
   });
 }
 

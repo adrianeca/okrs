@@ -171,9 +171,12 @@ function normCiclo_(c) {
   };
 }
 function normTime_(t) {
+  // lider_email na planilha aceita vários e-mails separados por vírgula. Todos são gestores do
+  // time; o primeiro é o principal (responsável sugerido nos OKRs novos).
+  const lideres = listaEmails_(t.lider_email).filter((e, i, a) => a.indexOf(e) === i);
   return {
     id: String(t.id), nome: String(t.nome || ''), tipo: String(t.tipo || 'unidade'),
-    regional: String(t.regional || ''), lider_email: emailNorm_(t.lider_email),
+    regional: String(t.regional || ''), lider_email: lideres[0] || '', lideres: lideres,
     ativo: t.ativo === '' ? true : bool_(t.ativo)
   };
 }
@@ -256,5 +259,5 @@ function agrupar_(lista, campo) {
 }
 
 function listaEmails_(s) {
-  return String(s || '').split(/[,;\s]+/).map(emailNorm_).filter(e => e.indexOf('@') > 0);
+  return String(s || '').split(/[,;\/\s]+/).map(emailNorm_).filter(e => e.indexOf('@') > 0);
 }

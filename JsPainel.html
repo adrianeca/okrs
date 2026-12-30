@@ -93,7 +93,7 @@ function renderPainel() {
   if (f.time && f.time[0] !== '@' && !IX.times[f.time]) dbSet('time', '');
   if (f.regional && regionaisDe().indexOf(f.regional) < 0) dbSet('regional', '');
   var tab = f.vis === 'tabela';
-  var regionais = '<select class="inp" aria-label="Regional" onchange="dbFiltro(\'regional\',this.value)">' + opcoes([['', 'Todas as regionais']].concat(regionaisDe().map(function (r) { return [r, r]; })), f.regional) + '</select>';
+  var regionais = !regionaisDe().length ? '' : '<select class="inp" aria-label="Regional" onchange="dbFiltro(\'regional\',this.value)">' + opcoes([['', 'Todas as regionais']].concat(regionaisDe().map(function (r) { return [r, r]; })), f.regional) + '</select>';
   el.innerHTML =
     '<div class="painel-h"><div><h2>📊 Dashboard gerencial</h2><div class="sub">' + (tab ? 'Todos os KRs do ciclo. Clique na linha para abrir o KR e no título da coluna para ordenar.' : 'O mesmo KR lado a lado em todas as unidades.') + '</div></div>' +
       '<div class="acoes"><div class="seg">' + [['tabela', 'Tabela'], ['ranking', '🏆 Ranking']].map(function (v) {

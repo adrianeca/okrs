@@ -5,7 +5,7 @@
  *   admin        tudo: ciclos, modelos, times, travar e apagar
  *   gestor       cria e edita objetivos e KRs do próprio time; check-in em qualquer KR do time
  *   colaborador  vê tudo que não é privado; check-in nos KRs em que é responsável ou contribuinte
- * Quem é líder de um time (Times.lider_email) vira gestor daquele time automaticamente.
+ * Quem é líder de um time (Times.lider_email, um ou mais e-mails) vira gestor daquele time automaticamente.
  * Objetivo travado: só admin edita título, meta e KRs; check-in continua liberado.
  * Ciclo encerrado: somente leitura para todos.
  */
@@ -103,7 +103,7 @@ function usuarioAtual_() {
   if (['admin', 'gestor', 'colaborador'].indexOf(perfil) < 0) perfil = 'colaborador';
   if (cfg.ADMINS.indexOf(email) >= 0) perfil = 'admin';
 
-  const lidera = times.filter(t => t.lider_email === email).map(t => t.id);
+  const lidera = times.filter(t => t.lideres.indexOf(email) >= 0).map(t => t.id);
   let timesGestor = lidera.slice();
   if (perfil === 'gestor' && colab && colab.time_id && timesGestor.indexOf(colab.time_id) < 0) timesGestor.push(colab.time_id);
   if (perfil === 'colaborador' && lidera.length) perfil = 'gestor';

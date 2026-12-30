@@ -46,7 +46,7 @@ Unidades e detalhe do KR, e a área Admin.
   aos dias até ela. Se a meta do KR mudar, revise as parciais (o app avisa).
 - **KR pausado** sai da média do objetivo, não aceita check-in e não aparece como pendente.
 - **Não mudam depois de criados**: tipo e nível do objetivo, finalidade do KR.
-- Perfis: **admin** (tudo), **gestor** (objetivos e KRs do próprio time; o líder do time vira
+- Perfis: **admin** (tudo), **gestor** (objetivos e KRs do próprio time; todo líder do time vira
   gestor sozinho), **colaborador** (check-in nos KRs em que é responsável ou contribuinte).
 - Objetivo **travado**: só admin edita; check-in continua. Ciclo **encerrado**: só leitura.
 - Apagar objetivo ou KR que já tem check-in **arquiva** (o histórico fica na planilha).
@@ -72,7 +72,9 @@ Todos os números (teto, faixas, dias) ficam na aba **Config** e em Admin › Co
    161 usuários.
 5. Abra o app e, em **Admin**:
    1. **Ciclos** › ＋ Novo ciclo (ex.: *OKRs Q1 - 2027*, marque "Ciclo atual");
-   2. **Times** › 📋 Colar lista com as ~40 unidades e as áreas (`nome ; tipo ; regional ; e-mail do líder`);
+   2. **Times** › 📋 Colar lista com as ~40 unidades e as áreas (`nome ; tipo ; e-mail do líder`).
+      Mais de um líder: e-mails separados por vírgula, ou a unidade repetida em outra linha. O mesmo
+      e-mail pode liderar várias unidades. Regional é opcional, entre o tipo e o e-mail;
    3. **Colaboradores** › 📋 Colar lista (`e-mail ; nome ; time ; cargo ; perfil`);
    4. **Configurações** › ADMINS: e-mails do BI e da gerência.
 6. Unidades: **＋ Novo › Replicar para unidades** › modelo "Padrão das unidades" › marque as

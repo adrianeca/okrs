@@ -139,6 +139,7 @@ function iniciais(nome) {
   var p = String(nome || '?').trim().split(/\s+/);
   return ((p[0] || '?')[0] + (p.length > 1 ? p[p.length - 1][0] : '')).toUpperCase();
 }
+function nomesLideres(t) { return t.lideres.map(nomeDe).join(', '); }
 function nomeTime(id) { var t = IX.times[id]; return t ? t.nome : ''; }
 function ehAdmin() { return S.d && S.d.usuario.perfil === 'admin'; }
 function ehGestor() { return S.d && (S.d.usuario.perfil === 'gestor' || S.d.usuario.perfil === 'admin'); }
@@ -560,7 +561,7 @@ function renderPainelTime() {
   var corpo = objs.map(function (o) { return htmlObjetivo(o, S.filtroKR); }).join('');
   var corpoInd = indiv.map(function (o) { return htmlObjetivo(o, S.filtroKR); }).join('');
   el.innerHTML = '<div class="painel-h"><div><h2>' + esc(t.nome) + '</h2><div class="sub">' +
-      esc([t.tipo === 'area' ? 'Área' : 'Unidade', t.regional, t.lider_email ? 'Líder: ' + nomeDe(t.lider_email) : ''].filter(Boolean).join(' · ')) + '</div></div>' +
+      esc([t.tipo === 'area' ? 'Área' : 'Unidade', t.regional, t.lideres.length ? (t.lideres.length > 1 ? 'Líderes: ' : 'Líder: ') + nomesLideres(t) : ''].filter(Boolean).join(' · ')) + '</div></div>' +
       '<div class="painel-prog">' + barra(tp.p, tp.status, tp.esp, true) + '<span class="pct">' + fmtPct(tp.p) + '</span></div>' +
       '<div class="acoes">' +
         (objs.length + indiv.length && (ehAdmin() || u.timesGestor.indexOf(t.id) >= 0) ? '<button type="button" class="export-csv-btn" onclick="abrirExportar(' + jsq(S.d.ciclo.id) + ',' + jsq(t.id) + ')">⬇️ Exportar</button>' : '') +
@@ -1456,14 +1457,14 @@ function rpPasso2() {
   var lista = todas.filter(function (t) { return (!b || t.nome.toLowerCase().indexOf(b) >= 0) && (!r.regional || t.regional === r.regional); });
   var qtd = Object.keys(r.sel).filter(function (k) { return r.sel[k]; }).length;
   return '<div class="row3" style="margin-top:14px"><input class="inp" placeholder="🔎 Buscar unidade" value="' + esc(r.busca) + '" oninput="S.rp.busca=this.value;rpAtualizaLista()">' +
-      '<select class="inp" onchange="S.rp.regional=this.value;renderReplicar()"><option value="">Todas as regionais</option>' + regionais.sort().map(function (x) { return '<option' + (x === r.regional ? ' selected' : '') + '>' + esc(x) + '</option>'; }).join('') + '</select>' +
+      (!regionais.length ? '' : '<select class="inp" onchange="S.rp.regional=this.value;renderReplicar()"><option value="">Todas as regionais</option>' + regionais.sort().map(function (x) { return '<option' + (x === r.regional ? ' selected' : '') + '>' + esc(x) + '</option>'; }).join('') + '</select>') +
       '<label class="check-line"><input type="checkbox"' + (r.areas ? ' checked' : '') + ' onchange="S.rp.areas=this.checked;renderReplicar()"> Incluir áreas</label></div>' +
     '<div style="display:flex;gap:10px;align-items:center;margin:12px 0"><button type="button" class="btn-sm ghost" onclick="rpMarcar(true)">Selecionar todas</button>' +
       '<button type="button" class="btn-sm ghost" onclick="rpMarcar(false)">Limpar</button><span class="chip info" id="rpQtd">' + qtd + ' marcada(s)</span></div>' +
     '<div class="rep-unid" id="rpLista">' + lista.map(function (t) {
       var tem = jaTem(t.id);
       return '<label class="' + (tem ? 'tem' : '') + '"><input type="checkbox"' + (r.sel[t.id] ? ' checked' : '') + ' onchange="S.rp.sel[' + jsq(t.id) + ']=this.checked;rpContar()">' +
-        '<span>' + esc(t.nome) + ' <span class="rg">' + esc(t.regional || '') + (t.lider_email ? ' · líder ' + esc(nomeDe(t.lider_email)) : ' · sem líder') + '</span></span>' +
+        '<span>' + esc(t.nome) + ' <span class="rg">' + esc(t.regional || '') + (t.lider_email ? ' · líder ' + esc(nomesLideres(t)) : ' · sem líder') + '</span></span>' +
         (tem ? '<span class="chip desat" title="Já existe um objetivo igual neste ciclo">já tem este objetivo</span>' : '<span></span>') + '</label>';
     }).join('') + (lista.length ? '' : '<div class="vazio">Nenhuma unidade.</div>') + '</div>';
 }
@@ -1715,7 +1716,7 @@ function admTimes() {
   var linhas = S.d.times.map(function (t) {
     var tp = IX.timeProg[t.id] || {};
     return '<tr><td><b>' + esc(t.nome) + '</b></td><td class="c">' + (t.tipo === 'area' ? 'Área' : 'Unidade') + '</td><td>' + esc(t.regional) + '</td>' +
-      '<td>' + esc(t.lider_email ? nomeDe(t.lider_email) : '—') + '</td><td class="c">' + (t.ativo ? 'Sim' : 'Não') + '</td><td class="c">' + fmtPct(tp.p) + '</td>' +
+      '<td>' + esc(nomesLideres(t) || '—') + '</td><td class="c">' + (t.ativo ? 'Sim' : 'Não') + '</td><td class="c">' + fmtPct(tp.p) + '</td>' +
       '<td><div class="adm-acoes"><button type="button" class="btn-sm ghost" onclick="abrirFormTime(' + jsq(t.id) + ')">Editar</button></div></td></tr>';
   }).join('');
   return '<div class="card"><div class="card-h"><div><div class="card-t">Times (' + S.d.times.length + ')</div><div class="card-sub">Unidades e áreas. O líder vira gestor do time automaticamente.</div></div>' +
@@ -1724,19 +1725,32 @@ function admTimes() {
     (linhas || '<tr><td colspan="7" class="c">Nenhum time. Use "Colar lista" para cadastrar as unidades de uma vez.</td></tr>') + '</tbody></table></div></div>';
 }
 function abrirFormTime(id) {
-  var t = id ? IX.times[id] : { nome: '', tipo: 'unidade', regional: '', lider_email: '', ativo: true };
-  S.tm = { tipo: t.tipo };
+  var t = id ? IX.times[id] : { nome: '', tipo: 'unidade', regional: '', lideres: [], ativo: true };
+  S.tm = { tipo: t.tipo, lideres: t.lideres.slice(), busca: '' };
   abrirModal('<div class="modal-title">' + (id ? 'Editar time' : 'Novo time') + '</div>' +
     '<div class="field"><label class="lbl">Nome</label><input class="inp" id="tmNome" value="' + esc(t.nome) + '"></div>' +
     '<div class="field"><label class="lbl">Tipo</label><div class="opts c2">' + optHtml('tmTipo', 'unidade', '🏫', 'Unidade', '', t.tipo === 'unidade') + optHtml('tmTipo', 'area', '🏢', 'Área', 'B2B, BI, BOD…', t.tipo === 'area') + '</div></div>' +
-    '<div class="field row2"><div><label class="lbl">Regional</label><input class="inp" id="tmReg" value="' + esc(t.regional) + '"></div>' +
-      '<div><label class="lbl">Líder</label><span id="tmLiderBox">' + selectPessoa('S.tm.lider=this.value', t.lider_email, '— sem líder —') + '</span></div></div>' +
+    '<div class="field"><label class="lbl">Líderes <small>(todos viram gestores do time)</small></label>' +
+      '<input class="inp" placeholder="🔎 Buscar pessoa" style="margin-bottom:6px" oninput="S.tm.busca=this.value;renderLideres()"><div class="multi-lista" id="tmLideres"></div>' +
+      '<div class="hint">O primeiro marcado é o principal: vem como responsável sugerido nos OKRs novos.</div></div>' +
+    '<div class="field"><label class="lbl">Regional <small>(opcional)</small></label><input class="inp" id="tmReg" value="' + esc(t.regional) + '"></div>' +
     '<div class="field"><label class="check-line"><input type="checkbox" id="tmAtivo"' + (t.ativo ? ' checked' : '') + '> Ativo</label></div>' +
     '<div class="modal-actions"><button type="button" class="btn-ghost" onclick="fecharModal()">Cancelar</button><button type="button" class="save-btn" onclick="salvarFormTime(' + (id ? jsq(id) : 'null') + ')">Salvar</button></div>');
-  S.tm.lider = t.lider_email;
+  renderLideres();
+}
+function renderLideres() {
+  var sel = S.tm.lideres, b = S.tm.busca.trim().toLowerCase();
+  var linha = function (email, rot) { return '<label class="check-line"><input type="checkbox"' + (sel.indexOf(email) >= 0 ? ' checked' : '') + ' onchange="toggleLider(' + jsq(email) + ',this.checked)"> ' + esc(rot) + '</label>'; };
+  var outros = S.d.colaboradores.filter(function (c) { return c.ativo && sel.indexOf(c.email) < 0 && (!b || (c.nome + ' ' + c.email).toLowerCase().indexOf(b) >= 0); });
+  $('tmLideres').innerHTML = (sel.length ? '<div class="grp">Líderes</div>' + sel.map(function (e, i) { return linha(e, '🙋 ' + nomeDe(e) + (i === 0 && sel.length > 1 ? ' (principal)' : '')); }).join('') : '') +
+    '<div class="grp">Pessoas</div>' + (outros.slice(0, 80).map(function (c) { return linha(c.email, '🙋 ' + c.nome); }).join('') || '<div class="hint">Ninguém encontrado. A pessoa precisa estar em Colaboradores.</div>');
+}
+function toggleLider(email, on) {
+  S.tm.lideres = S.tm.lideres.filter(function (e) { return e !== email; }).concat(on ? [email] : []);
+  renderLideres();
 }
 function salvarFormTime(id) {
-  gravar('salvarTime', { id: id, nome: $('tmNome').value, tipo: S.tm.tipo, regional: $('tmReg').value, lider_email: S.tm.lider, ativo: $('tmAtivo').checked }, cicloIdAtual())
+  gravar('salvarTime', { id: id, nome: $('tmNome').value, tipo: S.tm.tipo, regional: $('tmReg').value, lideres: S.tm.lideres, ativo: $('tmAtivo').checked }, cicloIdAtual())
     .then(fecharModal, nada);
 }
 function admColab() {
@@ -1771,7 +1785,7 @@ function abrirColar(tipo) {
   var times = tipo === 'times';
   abrirModal('<div class="modal-title">Colar lista de ' + (times ? 'times' : 'colaboradores') + '</div>' +
     '<div class="modal-sub">Uma linha por ' + (times ? 'time' : 'pessoa') + '. Colunas separadas por <b>;</b> ou copiadas direto do Sheets. ' + (times ? 'Nome igual atualiza.' : 'E-mail igual atualiza.') + '</div>' +
-    '<div class="solic-aviso"><b>Colunas:</b> ' + (times ? 'nome ; tipo (unidade ou área) ; regional ; e-mail do líder<br>Ex.: <i>Bangu ; unidade ; Zona Oeste ; diretor.bangu@brasas.com</i>' :
+    '<div class="solic-aviso"><b>Colunas:</b> ' + (times ? 'nome ; tipo (unidade ou área) ; e-mail do líder<br>Ex.: <i>Bangu ; unidade ; diretor.bangu@brasas.com</i><br>Mais de um líder: separe os e-mails por vírgula ou repita a unidade em outra linha. O primeiro é o principal.<br>Se usar regional, ela vai entre o tipo e o e-mail.' :
       'e-mail ; nome ; time (nome ou id) ; cargo ; perfil (admin, gestor ou colaborador)<br>Ex.: <i>maria@brasas.com ; Maria Silva ; Bangu ; Diretora ; gestor</i>') + '</div>' +
     '<div class="field"><textarea class="inp" id="colarTxt" style="min-height:220px;font-family:monospace;font-size:.82rem"></textarea></div>' +
     '<div class="modal-actions"><button type="button" class="btn-ghost" onclick="fecharModal()">Cancelar</button><button type="button" class="save-btn" onclick="gravar(\'' +
